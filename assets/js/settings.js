@@ -3028,3 +3028,14 @@ function showAboutUpdateCheckFailure(e) {
 }
 document.addEventListener("htmx:responseError", showAboutUpdateCheckFailure)
 document.addEventListener("htmx:sendError", showAboutUpdateCheckFailure)
+
+// An MCP rule's Edit opens an inline form as a details element. Cancel closes
+// it without submitting, so the rule stays as it was.
+document.addEventListener("click", function (event) {
+  var button = event.target.closest && event.target.closest("[data-mcp-rule-edit-cancel]")
+  if (!button) return
+  var details = button.closest("[data-mcp-rule-edit]")
+  if (!details) return
+  event.preventDefault()
+  details.open = false
+})

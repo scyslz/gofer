@@ -47,8 +47,8 @@ func TestMCPSettingsTabRendersInSettingsPage(t *testing.T) {
 		t.Fatal("group heading with rule count missing")
 	}
 	// Every rule has an inline edit form posting to the update route.
-	if got := strings.Count(html, "data-mcp-rule-edit"); got != 3 {
-		t.Fatalf("edit entries = %d, want 3", got)
+	if got := strings.Count(html, "data-mcp-rule-edit-form"); got != 3 {
+		t.Fatalf("edit forms = %d, want 3", got)
 	}
 	if !strings.Contains(html, "/api/settings/mcp/rules/update") || !strings.Contains(html, "old_from") {
 		t.Fatal("edit form is missing the update route or old tuple")
