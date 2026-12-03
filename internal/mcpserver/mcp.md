@@ -70,8 +70,9 @@ Settings → MCP → "Tools / API" card, so the two cannot drift apart.
 
 ### `read_code`
 
-Sync the mailbox and return unread verification codes and safe links. It only
-reads: `read_code` never changes the read state of a message.
+Sync the mailbox and return verification codes and safe links. It only reads:
+`read_code` never changes the read state of a message. By default it looks at
+unread mail; set `include_read` to search mail in every read state.
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -81,6 +82,7 @@ reads: `read_code` never changes the read state of a message.
 | `subject_contains` | string | no | — | Narrow to a substring of the subject. |
 | `since` | string | no | — | Only messages received at or after this RFC3339 time, e.g. `2026-11-27T08:00:00+08:00`. |
 | `max_age_minutes` | number | no | — | Only messages from the last N minutes; `0` or omitted disables the filter. |
+| `include_read` | boolean | no | `false` | Also return messages that are already read. |
 
 When both time filters are given, the stricter (later) cutoff wins. Messages
 whose `received_at` cannot be parsed are skipped while a time filter is active.
@@ -117,7 +119,8 @@ Read message bodies as plain text when `read_code` found no code. It syncs the
 mailbox, applies the same security rules, locator filters and time filters as
 `read_code`, then returns the text body (truncated to about 4000 characters)
 and safe links. It never extracts codes and never marks messages read, so it is
-a safe fallback for inspecting the mail.
+a safe fallback for inspecting the mail. Like `read_code` it looks at unread
+mail by default; `include_read` widens it to every read state.
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -127,6 +130,7 @@ a safe fallback for inspecting the mail.
 | `subject_contains` | string | no | — | Narrow to a substring of the subject. |
 | `since` | string | no | — | Only messages received at or after this RFC3339 time. |
 | `max_age_minutes` | number | no | — | Only messages from the last N minutes; `0` or omitted disables the filter. |
+| `include_read` | boolean | no | `false` | Also return messages that are already read. |
 
 Result:
 

@@ -3468,3 +3468,51 @@ document.addEventListener('scroll', function(event) {
     viewport.scrollLeft = 0;
   }
 }, true);
+
+// Settings > MCP refreshes only #mcp-content after each rule change, so every
+// <details> in the card is replaced and would fall back to its default state:
+// the allow/deny groups would collapse under the user right after they added a
+// rule. Remember which groups were open and put them back.
+(function() {
+  var storageKey = "gofer:mcp-open-groups";
+  function readOpen() {
+    try {
+      var raw = window.sessionStorage.getItem(storageKey);
+      if (!raw) return {};
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  function writeOpen(open) {
+    try {
+      window.sessionStorage.setItem(storageKey, JSON.stringify(open));
+    } catch (_) {}
+  }
+  function groups(root) {
+    return Array.prototype.slice.call(root.querySelectorAll("[data-mcp-rule-group]"));
+  }
+  // A group with no stored state keeps its markup state, so a fresh visit still
+  // starts collapsed and an opened one stays opened.
+  function restore() {
+    var open = readOpen();
+    groups(document).forEach(function (group) {
+      var key = group.getAttribute("data-mcp-rule-group");
+      if (!key || !(key in open)) return;
+      group.open = !!open[key];
+    });
+  }
+  document.addEventListener("toggle", function(event) {
+    var group = event.target;
+    if (!group || !group.hasAttribute || !group.hasAttribute("data-mcp-rule-group")) return;
+    var key = group.getAttribute("data-mcp-rule-group");
+    if (!key) return;
+    var open = readOpen();
+    open[key] = !!group.open;
+    writeOpen(open);
+  }, true);
+  document.addEventListener("htmx:afterSwap", restore);
+  document.addEventListener("htmx:afterSettle", restore);
+  restore();
+})();

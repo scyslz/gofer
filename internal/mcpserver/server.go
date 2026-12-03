@@ -210,6 +210,11 @@ func numberArg(arguments map[string]any, key string) float64 {
 	return value
 }
 
+func boolArg(arguments map[string]any, key string) bool {
+	value, _ := arguments[key].(bool)
+	return value
+}
+
 // ruleArgs reads the rule tuple, translating the legacy dimension+value form
 // into the matching field of a single rule.
 func ruleArgs(arguments map[string]any) (mode, from, to, subject string, err error) {
@@ -309,6 +314,7 @@ func (s *Server) callTool(w http.ResponseWriter, ctx context.Context, id any, pr
 			stringArg(arguments, "subject_contains"),
 			stringArg(arguments, "since"),
 			numberArg(arguments, "max_age_minutes"),
+			boolArg(arguments, "include_read"),
 		)
 		if err != nil {
 			writeToolResult(w, id, nil, err.Error())
@@ -323,6 +329,7 @@ func (s *Server) callTool(w http.ResponseWriter, ctx context.Context, id any, pr
 			stringArg(arguments, "subject_contains"),
 			stringArg(arguments, "since"),
 			numberArg(arguments, "max_age_minutes"),
+			boolArg(arguments, "include_read"),
 		)
 		if err != nil {
 			writeToolResult(w, id, nil, err.Error())

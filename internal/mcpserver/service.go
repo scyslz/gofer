@@ -186,20 +186,22 @@ const scanPageSize = 100
 // mail cannot make a single tool call hang.
 const maxScanMessages = 300
 
-// scanHits walks unread mail newest first and applies the MCP security rules
-// plus the per-call locator and time filters. The rules decide what is visible,
-// not a keyword list: deny wins, and when at least one allow rule exists a
-// message must match an allow rule. Only messages that pass reach visit, and
-// visit returns true once the caller has collected enough items.
+// scanHits walks mail newest first and applies the MCP security rules plus the
+// per-call locator and time filters. The rules decide what is visible, not a
+// keyword list: deny wins, and when at least one allow rule exists a message
+// must match an allow rule. Only messages that pass reach visit, and visit
+// returns true once the caller has collected enough items. includeRead widens
+// the walk from unread mail to mail in every read state.
 func (s *MCPService) scanHits(
 	ctx context.Context, accountID, subjectContains string,
-	window receivedWindow, visit func(mcpadapter.Message) bool,
+	window receivedWindow, includeRead bool, visit func(mcpadapter.Message) bool,
 ) {
 	seen := map[string]bool{}
 	scanned := 0
 	for page := 0; scanned < maxScanMessages; page++ {
 		messages, err := s.adapter.SearchUnread(ctx, mcpadapter.SearchQuery{
 			AccountID: accountID, Limit: scanPageSize, Offset: page * scanPageSize,
+			IncludeRead: includeRead,
 		})
 		if err != nil {
 			return
@@ -236,7 +238,7 @@ func (s *MCPService) scanHits(
 func (s *MCPService) ReadCode(
 	ctx context.Context, principal Principal, limit int,
 	accountID, serviceName, subjectContains string,
-	since string, maxAgeMinutes float64,
+	since string, maxAgeMinutes float64, includeRead bool,
 ) (readCodeResult, error) {
 	window, err := parseReceivedWindow(since, maxAgeMinutes)
 	if err != nil {
@@ -245,7 +247,7 @@ func (s *MCPService) ReadCode(
 	result := readCodeResult{Items: []codeItem{}}
 	result.Stale = s.forceSyncThrottled(ctx, principal.TokenID)
 	cap := clampLimit(limit)
-	s.scanHits(ctx, accountID, subjectContains, window, func(hit mcpadapter.Message) bool {
+	s.scanHits(ctx, accountID, subjectContains, window, includeRead, func(hit mcpadapter.Message) bool {
 		body, err := s.adapter.GetBody(ctx, hit.ID)
 		if err != nil {
 			return false
@@ -278,7 +280,7 @@ func (s *MCPService) ReadCode(
 func (s *MCPService) ReadMail(
 	ctx context.Context, principal Principal, limit int,
 	accountID, serviceName, subjectContains string,
-	since string, maxAgeMinutes float64,
+	since string, maxAgeMinutes float64, includeRead bool,
 ) (readMailResult, error) {
 	window, err := parseReceivedWindow(since, maxAgeMinutes)
 	if err != nil {
@@ -287,7 +289,7 @@ func (s *MCPService) ReadMail(
 	result := readMailResult{Items: []mailItem{}}
 	result.Stale = s.forceSyncThrottled(ctx, principal.TokenID)
 	cap := clampLimit(limit)
-	s.scanHits(ctx, accountID, subjectContains, window, func(hit mcpadapter.Message) bool {
+	s.scanHits(ctx, accountID, subjectContains, window, includeRead, func(hit mcpadapter.Message) bool {
 		body, err := s.adapter.GetBody(ctx, hit.ID)
 		if err != nil {
 			return false
