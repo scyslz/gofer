@@ -15,8 +15,11 @@ func TestMCPSettingsTabRendersInSettingsPage(t *testing.T) {
 	ctx := auth.ContextWithMode(context.Background(), auth.ModePersonal)
 	data := MCPSettingsData{
 		Available: true, Enabled: true,
-		Allow: map[string][]string{"subject": {"*code*"}},
-		Deny:  map[string][]string{"from": {"noreply@example.test"}},
+		Allow: []mcpserver.Rule{
+			{From: "*@example.com", Subject: "*code*"},
+			{Subject: "*verification*"},
+		},
+		Deny:   []mcpserver.Rule{{From: "noreply@example.test"}},
 		Tokens: []mcpserver.TokenView{{ID: "abc", Name: "test token", Prefix: "gfm_ab12cd34…", CreatedAt: "2026-11-27T00:00:00Z"}},
 	}
 	ctx = WithMCPSettingsData(ctx, data)
@@ -25,10 +28,17 @@ func TestMCPSettingsTabRendersInSettingsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := out.String()
-	for _, want := range []string{"mcp-content", "*code*", "noreply@example.test", "gfm_ab12cd34…", "/mcp/docs", "/mcp/schema.json"} {
+	for _, want := range []string{"mcp-content", "*@example.com", "*code*", "*verification*", "noreply@example.test", "gfm_ab12cd34…", "/mcp/docs", "/mcp/schema.json"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("settings page missing %q", want)
 		}
+	}
+	if got := strings.Count(html, "data-mcp-rule-row"); got != 3 {
+		t.Fatalf("rule rows = %d, want 3 (two allow, one deny)", got)
+	}
+	// Empty rule fields render as a dash, not as a missing cell.
+	if !strings.Contains(html, "—") {
+		t.Fatal("empty rule fields were not rendered")
 	}
 }
 

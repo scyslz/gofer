@@ -63,15 +63,17 @@ func tokenView(record TokenRecord) TokenView {
 // SettingsSnapshot is the read-only view handed to the settings page.
 type SettingsSnapshot struct {
 	Enabled  bool
-	Allow    RuleSet
-	Deny     RuleSet
+	Allow    []Rule
+	Deny     []Rule
 	Keywords []string
 	Tokens   []TokenView
 }
 
+// persistedSettings keeps ruleListJSON so a database row written by an older
+// Gofer (dimension maps) still loads and is saved back as rule arrays.
 type persistedSettings struct {
-	Allow          RuleSet       `json:"allow"`
-	Deny           RuleSet       `json:"deny"`
+	Allow          ruleListJSON  `json:"allow"`
+	Deny           ruleListJSON  `json:"deny"`
 	SearchKeywords []string      `json:"search_keywords,omitempty"`
 	Enabled        bool          `json:"enabled"`
 	Tokens         []TokenRecord `json:"tokens"`
@@ -126,7 +128,7 @@ func NewSettingsStore(ctx context.Context, db *storage.DB, secretKey []byte, use
 	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
 		return nil, fmt.Errorf("invalid MCP settings JSON: %w", err)
 	}
-	security.ReplaceRules(saved.Allow, saved.Deny, saved.SearchKeywords)
+	security.ReplaceRules([]Rule(saved.Allow), []Rule(saved.Deny), saved.SearchKeywords)
 	store.enabled = saved.Enabled
 	if saved.Tokens != nil {
 		store.tokens = saved.Tokens
@@ -216,25 +218,25 @@ func (s *SettingsStore) Snapshot() SettingsSnapshot {
 	}
 	return SettingsSnapshot{
 		Enabled: s.enabled,
-		Allow: allow, Deny: deny, Keywords: keywords, Tokens: tokens,
+		Allow:   allow, Deny: deny, Keywords: keywords, Tokens: tokens,
 	}
 }
 
 // AddRule and RemoveRule go through SecurityConfig, the same code the MCP
 // add_rule/remove_rule tools use, so the UI and the tools cannot drift apart.
-func (s *SettingsStore) AddRule(ctx context.Context, mode, dimension, value string) error {
+func (s *SettingsStore) AddRule(ctx context.Context, mode, from, to, subject string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.config.AddRule(mode, dimension, value); err != nil {
+	if _, err := s.config.AddRule(mode, from, to, subject); err != nil {
 		return err
 	}
 	return s.persistLocked(ctx)
 }
 
-func (s *SettingsStore) RemoveRule(ctx context.Context, mode, dimension, value string) error {
+func (s *SettingsStore) RemoveRule(ctx context.Context, mode, from, to, subject string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.config.RemoveRule(mode, dimension, value); err != nil {
+	if _, err := s.config.RemoveRule(mode, from, to, subject); err != nil {
 		return err
 	}
 	return s.persistLocked(ctx)

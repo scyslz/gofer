@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,7 +48,7 @@ func TestSettingsStoreSeedsDefaultsOnce(t *testing.T) {
 	if !snapshot.Enabled {
 		t.Fatal("a fresh store must be enabled")
 	}
-	if len(snapshot.Allow.Subject) == 0 {
+	if !hasRule(snapshot.Allow, Rule{Subject: "*code*"}) {
 		t.Fatal("default subject rules were not seeded")
 	}
 	raw, err := db.GetSetting(context.Background(), "mcp_owner", SettingsKey)
@@ -56,7 +57,7 @@ func TestSettingsStoreSeedsDefaultsOnce(t *testing.T) {
 	}
 
 	// Loading again must keep the database as the source of truth.
-	if got := len(reloadStore(t, db).Snapshot().Allow.Subject); got == 0 {
+	if got := len(reloadStore(t, db).Snapshot().Allow); got == 0 {
 		t.Fatalf("rules were lost after reload: %d", got)
 	}
 }
@@ -101,15 +102,49 @@ func TestSettingsStoreTokenAndRulesSurviveReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AddRule(context.Background(), "deny", "subject", "*reset*"); err != nil {
+	if err := store.AddRule(context.Background(), "deny", "", "", "*reset*"); err != nil {
 		t.Fatal(err)
 	}
 	reloaded := reloadStore(t, db)
 	if principal, ok := reloaded.Verify(plaintext); !ok || principal.IsAdmin {
 		t.Fatalf("token lost after reload: %+v %v", principal, ok)
 	}
-	if !contains(reloaded.Snapshot().Deny.Subject, "*reset*") {
+	if !hasRule(reloaded.Snapshot().Deny, Rule{Subject: "*reset*"}) {
 		t.Fatal("rule lost after reload")
+	}
+}
+
+func TestSettingsStoreMigratesLegacyRuleJSON(t *testing.T) {
+	_, _, db := newTestStore(t)
+	legacy := `{"allow":{"from":["*@163.com"],"subject":["*验证码*"]},"deny":{"from":["*@gmail.com"]},"enabled":true,"tokens":[]}`
+	if err := db.SetSetting(context.Background(), "mcp_owner", SettingsKey, legacy); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := reloadStore(t, db)
+	snapshot := reloaded.Snapshot()
+	if !hasRule(snapshot.Allow, Rule{From: "*@163.com"}) || !hasRule(snapshot.Allow, Rule{Subject: "*验证码*"}) {
+		t.Fatalf("legacy allow not migrated: %#v", snapshot.Allow)
+	}
+	if !hasRule(snapshot.Deny, Rule{From: "*@gmail.com"}) {
+		t.Fatalf("legacy deny not migrated: %#v", snapshot.Deny)
+	}
+	if !reloaded.Security().Allows("noreply@163.com", "me@example.net", "您的验证码 123456") {
+		t.Fatal("migrated rules do not match")
+	}
+	// Persisting again must write the new array format.
+	if err := reloaded.AddRule(context.Background(), "allow", "", "me@example.net", ""); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := db.GetSetting(context.Background(), "mcp_owner", SettingsKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if len(stored["allow"]) == 0 || stored["allow"][0] != '[' {
+		t.Fatalf("persisted allow is not an array: %s", stored["allow"])
 	}
 }
 
@@ -148,13 +183,4 @@ func TestSettingsStoreSeedsTokensFromFiles(t *testing.T) {
 	if principal, ok := seeded.Verify("imported-read-token"); !ok || principal.IsAdmin {
 		t.Fatalf("file token was not imported: %+v %v", principal, ok)
 	}
-}
-
-func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }

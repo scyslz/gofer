@@ -47,15 +47,11 @@ func (h *Handler) mcpSettingsData(r *http.Request, plaintext, problem string) vi
 	}
 	snapshot := h.mcpStore.Snapshot()
 	data.Enabled = snapshot.Enabled
-	data.Allow = ruleLists(snapshot.Allow)
-	data.Deny = ruleLists(snapshot.Deny)
+	data.Allow = snapshot.Allow
+	data.Deny = snapshot.Deny
 	data.Tools = mcpserver.ToolSpecs()
 	data.Tokens = snapshot.Tokens
 	return data
-}
-
-func ruleLists(set mcpserver.RuleSet) map[string][]string {
-	return map[string][]string{"from": set.From, "to": set.To, "subject": set.Subject}
 }
 
 func (h *Handler) renderMCPFragment(w http.ResponseWriter, r *http.Request, plaintext, problem string) {
@@ -66,15 +62,38 @@ func (h *Handler) renderMCPFragment(w http.ResponseWriter, r *http.Request, plai
 	}
 }
 
-func validMCPRule(mode, dimension, value string) bool {
-	if mode != "allow" && mode != "deny" {
-		return false
+// mcpRuleFields reads one rule tuple from the form. The legacy dimension+value
+// pair is translated into the matching field so older clients keep working.
+func mcpRuleFields(r *http.Request) (from, to, subject string, ok bool) {
+	from = strings.TrimSpace(r.FormValue("from"))
+	to = strings.TrimSpace(r.FormValue("to"))
+	subject = strings.TrimSpace(r.FormValue("subject"))
+	dimension := strings.TrimSpace(r.FormValue("dimension"))
+	value := strings.TrimSpace(r.FormValue("value"))
+	if dimension != "" || value != "" {
+		if dimension == "" || value == "" {
+			return "", "", "", false
+		}
+		switch dimension {
+		case "from":
+			from = value
+		case "to":
+			to = value
+		case "subject":
+			subject = value
+		default:
+			return "", "", "", false
+		}
 	}
-	if dimension != "from" && dimension != "to" && dimension != "subject" {
-		return false
+	if from == "" && to == "" && subject == "" {
+		return "", "", "", false
 	}
-	value = strings.TrimSpace(value)
-	return value != "" && len(value) <= 200
+	for _, field := range []string{from, to, subject} {
+		if len(field) > 200 {
+			return "", "", "", false
+		}
+	}
+	return from, to, subject, true
 }
 
 func (h *Handler) handleMCPAddRule(w http.ResponseWriter, r *http.Request) {
@@ -90,45 +109,14 @@ func (h *Handler) handleMCPAddRule(w http.ResponseWriter, r *http.Request) {
 		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_rule"))
 		return
 	}
-
-	// Older clients (and tests) submit a single dimension+value pair; keep
-	// accepting it so nothing that already works breaks.
-	if dimension := r.FormValue("dimension"); dimension != "" {
-		value := strings.TrimSpace(r.FormValue("value"))
-		if !validMCPRule(mode, dimension, value) {
-			h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_rule"))
-			return
-		}
-		if err := h.mcpStore.AddRule(r.Context(), mode, dimension, value); err != nil {
-			log.Printf("save MCP rule: %v", err)
-			h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.save_failed"))
-			return
-		}
-		h.renderMCPFragment(w, r, "", "")
+	from, to, subject, ok := mcpRuleFields(r)
+	if !ok {
+		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_rule"))
 		return
 	}
-
-	// The settings form has one input per dimension. Empty inputs are skipped,
-	// so one submit can add several rules at once.
-	added := false
-	for _, dimension := range []string{"from", "to", "subject"} {
-		value := strings.TrimSpace(r.FormValue(dimension))
-		if value == "" {
-			continue
-		}
-		if !validMCPRule(mode, dimension, value) {
-			h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_rule"))
-			return
-		}
-		if err := h.mcpStore.AddRule(r.Context(), mode, dimension, value); err != nil {
-			log.Printf("save MCP rule: %v", err)
-			h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.save_failed"))
-			return
-		}
-		added = true
-	}
-	if !added {
-		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_rule"))
+	if err := h.mcpStore.AddRule(r.Context(), mode, from, to, subject); err != nil {
+		log.Printf("save MCP rule: %v", err)
+		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.save_failed"))
 		return
 	}
 	h.renderMCPFragment(w, r, "", "")
@@ -142,12 +130,17 @@ func (h *Handler) handleMCPRemoveRule(w http.ResponseWriter, r *http.Request) {
 		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_form"))
 		return
 	}
-	mode, dimension, value := r.FormValue("mode"), r.FormValue("dimension"), strings.TrimSpace(r.FormValue("value"))
-	if !validMCPRule(mode, dimension, value) {
+	mode := r.FormValue("mode")
+	if mode != "allow" && mode != "deny" {
 		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_rule"))
 		return
 	}
-	if err := h.mcpStore.RemoveRule(r.Context(), mode, dimension, value); err != nil {
+	from, to, subject, ok := mcpRuleFields(r)
+	if !ok {
+		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_rule"))
+		return
+	}
+	if err := h.mcpStore.RemoveRule(r.Context(), mode, from, to, subject); err != nil {
 		log.Printf("remove MCP rule: %v", err)
 		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.save_failed"))
 		return

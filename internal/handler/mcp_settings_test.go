@@ -68,7 +68,7 @@ func TestMCPSettingsRuleAndTokenFlows(t *testing.T) {
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "noreply@example.test") {
 		t.Fatalf("add rule = %d %s", recorder.Code, recorder.Body.String())
 	}
-	if !mcpContains(h.mcpStore.Snapshot().Deny.From, "noreply@example.test") {
+	if !mcpContains(h.mcpStore.Snapshot().Deny, mcpserver.Rule{From: "noreply@example.test"}) {
 		t.Fatal("rule was not saved to the live store")
 	}
 
@@ -109,25 +109,26 @@ func TestMCPSettingsRuleAndTokenFlows(t *testing.T) {
 	}
 }
 
-func TestMCPSettingsAddRuleMultipleFields(t *testing.T) {
+func TestMCPSettingsAddRuleCombinesFields(t *testing.T) {
 	h := mcpTestHandler(t)
+	before := len(h.mcpStore.Snapshot().Allow)
 	recorder := mcpPost(t, h.handleMCPAddRule, "/api/settings/mcp/rules", url.Values{
 		"mode":    {"allow"},
 		"from":    {"*@example.com"},
 		"subject": {"*reset*"},
 	}, auth.ModePersonal)
 	if recorder.Code != http.StatusOK {
-		t.Fatalf("add rules = %d %s", recorder.Code, recorder.Body.String())
+		t.Fatalf("add rule = %d %s", recorder.Code, recorder.Body.String())
 	}
 	snapshot := h.mcpStore.Snapshot()
-	if !mcpContains(snapshot.Allow.From, "*@example.com") {
-		t.Fatalf("from rule not saved: %v", snapshot.Allow.From)
+	if len(snapshot.Allow) != before+1 {
+		t.Fatalf("three fields created %d rules, want 1", len(snapshot.Allow)-before)
 	}
-	if !mcpContains(snapshot.Allow.Subject, "*reset*") {
-		t.Fatalf("subject rule not saved: %v", snapshot.Allow.Subject)
+	if !mcpContains(snapshot.Allow, mcpserver.Rule{From: "*@example.com", Subject: "*reset*"}) {
+		t.Fatalf("combined rule not saved: %#v", snapshot.Allow)
 	}
-	if len(snapshot.Allow.To) != 0 {
-		t.Fatalf("empty to field added a rule: %v", snapshot.Allow.To)
+	if mcpContains(snapshot.Allow, mcpserver.Rule{From: "*@example.com"}) || mcpContains(snapshot.Allow, mcpserver.Rule{Subject: "*reset*"}) {
+		t.Fatalf("fields were split into separate rules: %#v", snapshot.Allow)
 	}
 
 	// Every field empty must not add anything.
@@ -137,15 +138,34 @@ func TestMCPSettingsAddRuleMultipleFields(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("empty submit = %d", recorder.Code)
 	}
-	after := h.mcpStore.Snapshot()
-	if len(after.Allow.From) != len(snapshot.Allow.From) || len(after.Allow.Subject) != len(snapshot.Allow.Subject) {
+	if after := h.mcpStore.Snapshot(); len(after.Allow) != len(snapshot.Allow) {
 		t.Fatal("empty submit changed the rules")
 	}
 }
 
-func mcpContains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
+func TestMCPSettingsRemoveRuleByTuple(t *testing.T) {
+	h := mcpTestHandler(t)
+	rule := mcpserver.Rule{From: "*@example.com", To: "me@example.net", Subject: "*code*"}
+	if err := h.mcpStore.AddRule(context.Background(), "allow", rule.From, rule.To, rule.Subject); err != nil {
+		t.Fatal(err)
+	}
+	recorder := mcpPost(t, h.handleMCPRemoveRule, "/api/settings/mcp/rules/delete", url.Values{
+		"mode":    {"allow"},
+		"from":    {rule.From},
+		"to":      {rule.To},
+		"subject": {rule.Subject},
+	}, auth.ModePersonal)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("remove rule = %d %s", recorder.Code, recorder.Body.String())
+	}
+	if mcpContains(h.mcpStore.Snapshot().Allow, rule) {
+		t.Fatal("tuple rule was not removed")
+	}
+}
+
+func mcpContains(rules []mcpserver.Rule, want mcpserver.Rule) bool {
+	for _, rule := range rules {
+		if rule == want {
 			return true
 		}
 	}

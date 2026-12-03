@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,22 +11,115 @@ import (
 	"sync"
 )
 
-// Rules are three-dimensional (from/to/subject) and ANDed together. Deny is
+// Rule is one business rule: from, to and subject belong together. Every
+// non-empty field must match (AND); an empty field is unlimited. Deny is
 // evaluated first. Subject rules are configuration, not hardcoded keywords:
 // an admin can add or remove them with add_rule / remove_rule.
-type RuleSet struct {
-	From    []string `json:"from"`
-	To      []string `json:"to"`
-	Subject []string `json:"subject"`
+type Rule struct {
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Subject string `json:"subject,omitempty"`
+}
+
+// Empty reports whether every field is blank. Such a rule is invalid.
+func (r Rule) Empty() bool {
+	return r.From == "" && r.To == "" && r.Subject == ""
+}
+
+// matches reports whether all non-empty fields of the rule match the message.
+func (r Rule) matches(from, to, subject string) bool {
+	if r.From != "" && !matchAddress(from, r.From) {
+		return false
+	}
+	if r.To != "" && !matchAddress(to, r.To) {
+		return false
+	}
+	if r.Subject != "" && !matchSubject(subject, r.Subject) {
+		return false
+	}
+	return true
+}
+
+func normalizeRule(rule Rule) Rule {
+	return Rule{
+		From:    strings.TrimSpace(rule.From),
+		To:      strings.TrimSpace(rule.To),
+		Subject: strings.TrimSpace(rule.Subject),
+	}
 }
 
 type SecurityConfig struct {
 	mu             sync.RWMutex
-	Allow          RuleSet  `json:"allow"`
-	Deny           RuleSet  `json:"deny"`
+	Allow          []Rule   `json:"allow"`
+	Deny           []Rule   `json:"deny"`
 	SearchKeywords []string `json:"search_keywords"`
 	AdminToken     string   `json:"admin_token,omitempty"`
 	path           string
+}
+
+// ruleListJSON accepts both the current array of rules and the legacy
+// dimension-map format ({from:[...],to:[...],subject:[...]}). Legacy values are
+// converted to one-field rules, so on-disk and database JSON migrate in memory
+// and are written back in the new format.
+type ruleListJSON []Rule
+
+func (r *ruleListJSON) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*r = nil
+		return nil
+	}
+	switch trimmed[0] {
+	case '[':
+		var rules []Rule
+		if err := json.Unmarshal(trimmed, &rules); err != nil {
+			return err
+		}
+		*r = rules
+		return nil
+	case '{':
+		var legacy struct {
+			From    []string `json:"from"`
+			To      []string `json:"to"`
+			Subject []string `json:"subject"`
+		}
+		if err := json.Unmarshal(trimmed, &legacy); err != nil {
+			return err
+		}
+		rules := make([]Rule, 0, len(legacy.From)+len(legacy.To)+len(legacy.Subject))
+		for _, value := range legacy.From {
+			rules = append(rules, Rule{From: value})
+		}
+		for _, value := range legacy.To {
+			rules = append(rules, Rule{To: value})
+		}
+		for _, value := range legacy.Subject {
+			rules = append(rules, Rule{Subject: value})
+		}
+		*r = rules
+		return nil
+	default:
+		return fmt.Errorf("invalid rules: expected an array or an object")
+	}
+}
+
+// UnmarshalJSON accepts the new rule-array config and the legacy dimension-map
+// config, so existing files and app_settings rows keep working.
+func (c *SecurityConfig) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Allow          ruleListJSON `json:"allow"`
+		Deny           ruleListJSON `json:"deny"`
+		SearchKeywords []string     `json:"search_keywords"`
+		AdminToken     string       `json:"admin_token"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	c.Allow = []Rule(raw.Allow)
+	c.Deny = []Rule(raw.Deny)
+	c.SearchKeywords = raw.SearchKeywords
+	c.AdminToken = raw.AdminToken
+	return nil
 }
 
 // DefaultConfig is created on the first start only; existing configurations are
@@ -37,15 +131,37 @@ type SecurityConfig struct {
 // administrator can delete a deny rule in the settings UI to let that mail
 // through.
 const DefaultConfigJSON = `{
-  "allow": {
-    "from": [],
-    "to": [],
-    "subject": ["*code*", "*otp*", "*pin*", "*verification*", "*验证码*", "*校验码*", "*一次性*", "*登录码*", "*动态码*"]
-  },
-  "deny": {
-    "from": ["*@gmail.com", "*@outlook.com", "*@hotmail.com", "*@live.com", "*@icloud.com"],
-    "subject": ["*重置密码*", "*密码重置*", "*reset password*", "*password reset*", "*change password*", "*更改密码*", "*登录*", "*login*", "*sign in*", "*sign-in*", "*证券*", "*券商*", "*securities*"]
-  },
+  "allow": [
+    {"subject": "*code*"},
+    {"subject": "*otp*"},
+    {"subject": "*pin*"},
+    {"subject": "*verification*"},
+    {"subject": "*验证码*"},
+    {"subject": "*校验码*"},
+    {"subject": "*一次性*"},
+    {"subject": "*登录码*"},
+    {"subject": "*动态码*"}
+  ],
+  "deny": [
+    {"from": "*@gmail.com"},
+    {"from": "*@outlook.com"},
+    {"from": "*@hotmail.com"},
+    {"from": "*@live.com"},
+    {"from": "*@icloud.com"},
+    {"subject": "*重置密码*"},
+    {"subject": "*密码重置*"},
+    {"subject": "*reset password*"},
+    {"subject": "*password reset*"},
+    {"subject": "*change password*"},
+    {"subject": "*更改密码*"},
+    {"subject": "*登录*"},
+    {"subject": "*login*"},
+    {"subject": "*sign in*"},
+    {"subject": "*sign-in*"},
+    {"subject": "*证券*"},
+    {"subject": "*券商*"},
+    {"subject": "*securities*"}
+  ],
   "search_keywords": ["code", "otp", "pin", "verification", "验证码", "校验码", "一次性", "登录码", "动态码"]
 }
 `
@@ -93,24 +209,19 @@ func loadSecurityConfig(path string) (*SecurityConfig, error) {
 
 func emptyConfig(path string) *SecurityConfig {
 	return &SecurityConfig{
-		Allow:          RuleSet{[]string{}, []string{}, []string{}},
-		Deny:           RuleSet{[]string{}, []string{}, []string{}},
+		Allow:          []Rule{},
+		Deny:           []Rule{},
 		SearchKeywords: append([]string(nil), defaultSearchKeywords...),
 		path:           path,
 	}
 }
 
 func (c *SecurityConfig) normalize() {
-	for _, set := range []*RuleSet{&c.Allow, &c.Deny} {
-		if set.From == nil {
-			set.From = []string{}
-		}
-		if set.To == nil {
-			set.To = []string{}
-		}
-		if set.Subject == nil {
-			set.Subject = []string{}
-		}
+	if c.Allow == nil {
+		c.Allow = []Rule{}
+	}
+	if c.Deny == nil {
+		c.Deny = []Rule{}
 	}
 }
 
@@ -170,53 +281,25 @@ func matchSubject(value, pattern string) bool {
 	return subject == rule
 }
 
-func patternsFor(set RuleSet, dimension string) []string {
-	switch dimension {
-	case "from":
-		return set.From
-	case "to":
-		return set.To
-	case "subject":
-		return set.Subject
-	default:
-		return nil
+// Allows evaluates deny first; any matching deny rule rejects. With no allow
+// rules everything is allowed. Otherwise at least one allow rule must match.
+func (c *SecurityConfig) Allows(from, to, subject string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, rule := range c.Deny {
+		if rule.matches(from, to, subject) {
+			return false
+		}
 	}
-}
-
-func matchRule(dimension, value, pattern string) bool {
-	if dimension == "subject" {
-		return matchSubject(value, pattern)
+	if len(c.Allow) == 0 {
+		return true
 	}
-	return matchAddress(value, pattern)
-}
-
-func matchesAny(set RuleSet, dimension, value string) bool {
-	for _, pattern := range patternsFor(set, dimension) {
-		if matchRule(dimension, value, pattern) {
+	for _, rule := range c.Allow {
+		if rule.matches(from, to, subject) {
 			return true
 		}
 	}
 	return false
-}
-
-// Allows evaluates deny first, then requires a hit for every configured
-// allow dimension. An empty allow dimension means unrestricted.
-func (c *SecurityConfig) Allows(from, to, subject string) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	values := map[string]string{"from": from, "to": to, "subject": subject}
-	for _, dimension := range []string{"from", "to", "subject"} {
-		if matchesAny(c.Deny, dimension, values[dimension]) {
-			return false
-		}
-	}
-	for _, dimension := range []string{"from", "to", "subject"} {
-		allow := patternsFor(c.Allow, dimension)
-		if len(allow) > 0 && !matchesAny(c.Allow, dimension, values[dimension]) {
-			return false
-		}
-	}
-	return true
 }
 
 func (c *SecurityConfig) Keywords() []string {
@@ -233,29 +316,24 @@ func (c *SecurityConfig) Summary() map[string]any {
 }
 
 func (c *SecurityConfig) summaryLocked() map[string]any {
-	counts := func(set RuleSet) map[string]int {
-		return map[string]int{"from": len(set.From), "to": len(set.To), "subject": len(set.Subject)}
-	}
-	return map[string]any{"allow": counts(c.Allow), "deny": counts(c.Deny)}
+	return map[string]any{"allow": len(c.Allow), "deny": len(c.Deny)}
 }
 
-func (c *SecurityConfig) AddRule(mode, dimension, value string) (map[string]any, error) {
-	return c.changeRule(mode, dimension, value, true)
+func (c *SecurityConfig) AddRule(mode, from, to, subject string) (map[string]any, error) {
+	return c.changeRule(mode, Rule{From: from, To: to, Subject: subject}, true)
 }
 
-func (c *SecurityConfig) RemoveRule(mode, dimension, value string) (map[string]any, error) {
-	return c.changeRule(mode, dimension, value, false)
+func (c *SecurityConfig) RemoveRule(mode, from, to, subject string) (map[string]any, error) {
+	return c.changeRule(mode, Rule{From: from, To: to, Subject: subject}, false)
 }
 
-func (c *SecurityConfig) changeRule(mode, dimension, value string, add bool) (map[string]any, error) {
+func (c *SecurityConfig) changeRule(mode string, rule Rule, add bool) (map[string]any, error) {
 	if mode != "allow" && mode != "deny" {
 		return nil, fmt.Errorf("mode must be 'allow' or 'deny'")
 	}
-	if dimension != "from" && dimension != "to" && dimension != "subject" {
-		return nil, fmt.Errorf("dimension must be one of from, to, subject")
-	}
-	if strings.TrimSpace(value) == "" {
-		return nil, fmt.Errorf("value must not be empty")
+	rule = normalizeRule(rule)
+	if rule.Empty() {
+		return nil, fmt.Errorf("at least one of from, to, subject is required")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -263,34 +341,25 @@ func (c *SecurityConfig) changeRule(mode, dimension, value string, add bool) (ma
 	if mode == "deny" {
 		set = &c.Deny
 	}
-	var bucket *[]string
-	switch dimension {
-	case "from":
-		bucket = &set.From
-	case "to":
-		bucket = &set.To
-	default:
-		bucket = &set.Subject
-	}
 	if add {
 		found := false
-		for _, existing := range *bucket {
-			if existing == value {
+		for _, existing := range *set {
+			if existing == rule {
 				found = true
 				break
 			}
 		}
 		if !found {
-			*bucket = append(*bucket, value)
+			*set = append(*set, rule)
 		}
 	} else {
-		kept := (*bucket)[:0]
-		for _, existing := range *bucket {
-			if existing != value {
+		kept := (*set)[:0]
+		for _, existing := range *set {
+			if existing != rule {
 				kept = append(kept, existing)
 			}
 		}
-		*bucket = kept
+		*set = kept
 	}
 	if err := c.persistLocked(); err != nil {
 		return nil, err
@@ -310,11 +379,11 @@ func (c *SecurityConfig) persistLocked() error {
 
 // ReplaceRules installs rules loaded from the settings store into the live
 // config. It deliberately does not write the file: the store owns persistence.
-func (c *SecurityConfig) ReplaceRules(allow, deny RuleSet, keywords []string) {
+func (c *SecurityConfig) ReplaceRules(allow, deny []Rule, keywords []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.Allow = cloneRuleSet(allow)
-	c.Deny = cloneRuleSet(deny)
+	c.Allow = cloneRules(allow)
+	c.Deny = cloneRules(deny)
 	if len(keywords) > 0 {
 		c.SearchKeywords = append([]string(nil), keywords...)
 	}
@@ -323,18 +392,17 @@ func (c *SecurityConfig) ReplaceRules(allow, deny RuleSet, keywords []string) {
 
 // RulesSnapshot copies the current rules out under the config lock so callers
 // can persist them without holding the lock while they encode.
-func (c *SecurityConfig) RulesSnapshot() (RuleSet, RuleSet, []string) {
+func (c *SecurityConfig) RulesSnapshot() ([]Rule, []Rule, []string) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return cloneRuleSet(c.Allow), cloneRuleSet(c.Deny), append([]string(nil), c.SearchKeywords...)
+	return cloneRules(c.Allow), cloneRules(c.Deny), append([]string(nil), c.SearchKeywords...)
 }
 
-func cloneRuleSet(set RuleSet) RuleSet {
-	return RuleSet{
-		From:    append([]string(nil), set.From...),
-		To:      append([]string(nil), set.To...),
-		Subject: append([]string(nil), set.Subject...),
+func cloneRules(rules []Rule) []Rule {
+	if rules == nil {
+		return []Rule{}
 	}
+	return append([]Rule(nil), rules...)
 }
 
 func atomicWrite(path string, data []byte) error {

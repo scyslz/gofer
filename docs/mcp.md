@@ -165,36 +165,56 @@ parameters.
 
 ### `add_rule`
 
-Add an allow/deny rule. Requires an administrator token.
+Add **one** allow/deny rule. A rule is one tuple of `from`, `to` and `subject`;
+the fields belong together and are not added as separate rules. At least one of
+the three fields must be non-empty. Requires an administrator token.
 
-| Parameter | Type | Required | Values |
+| Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `mode` | string | yes | `allow`, `deny` |
-| `dimension` | string | yes | `from`, `to`, `subject` |
-| `value` | string | yes | a rule value, e.g. `*@example.com` or `*code*` |
+| `mode` | string | yes | `allow` or `deny` |
+| `from` | string | no | Sender address or pattern, e.g. `*@example.com`. |
+| `to` | string | no | Recipient address or pattern. |
+| `subject` | string | no | Subject pattern, e.g. `*code*`. |
+
+For compatibility, the old `dimension` + `value` pair is still accepted and is
+converted to a single-field rule; new calls should use `from`/`to`/`subject`.
 
 ### `remove_rule`
 
-Remove an allow/deny rule. Requires an administrator token. Same parameters as
-`add_rule`.
+Remove the one allow/deny rule whose `from`, `to` and `subject` match exactly.
+Requires an administrator token. Same parameters as `add_rule`.
 
-Both `add_rule` and `remove_rule` return a summary of rule counts:
+Both `add_rule` and `remove_rule` return rule counts:
 
 ```json
-{"allow": {"from": 0, "to": 0, "subject": 2}, "deny": {"from": 0, "to": 0, "subject": 0}}
+{"allow": 2, "deny": 1}
 ```
 
 ## Rule semantics
 
-Rules are three-dimensional: `from`, `to` and `subject`, each with an `allow`
-list and a `deny` list.
+`allow` and `deny` are lists of rules. A rule has optional `from`, `to` and
+`subject` fields; the fields in one rule belong together:
 
-- The three dimensions are **ANDed** together: a message must pass every
-  dimension to be returned.
+```json
+{
+  "allow": [
+    {"from": "*@163.com", "subject": "*验证码*"},
+    {"from": "*@example.com"}
+  ],
+  "deny": [
+    {"from": "*@gmail.com", "subject": "*重置密码*"},
+    {"subject": "*登录*"}
+  ]
+}
+```
+
+- Every **non-empty** field in a rule must match (AND); an empty field is
+  unlimited.
 - `deny` is evaluated **first**; a deny match always rejects, even when an
-  allow rule matches.
-- `allow` **narrows**: when a dimension has at least one allow rule, a message
-  must match one of them. An empty allow dimension is unrestricted.
+  allow rule also matches.
+- With **no allow rules**, everything is allowed (subject to `deny`).
+- Otherwise a message is allowed only when it matches **at least one** allow
+  rule.
 - `from` and `to` match case-insensitively against the address:
   - an exact address, `alex@example.com`;
   - a whole domain, `*@example.com`;
@@ -206,10 +226,12 @@ list and a `deny` list.
   `deny` to block all mail, or in `allow` to let all mail through (subject to
   `deny`, which still wins).
 - Rules are **not** regular expressions.
+- The legacy dimension-map config (`{"from": [...], "to": [...],
+  "subject": [...]}`) is read and migrated automatically to one-field rules.
 
 ### Default rules
 
-A fresh configuration ships with:
+A fresh configuration ships with these one-field rules:
 
 - **Allow subjects** for common verification mail: `*code*`, `*otp*`, `*pin*`,
   `*verification*`, `*验证码*`, `*校验码*`, `*一次性*`, `*登录码*`, `*动态码*`.
@@ -253,7 +275,7 @@ Add a rule (administrator token):
 curl -s <GOFER_BASE_URL>/mcp \
   -H 'Authorization: Bearer <admin-token>' \
   -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_rule","arguments":{"mode":"allow","dimension":"from","value":"*@example.com"}}}'
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_rule","arguments":{"mode":"allow","from":"*@example.com","subject":"*code*"}}}'
 ```
 
 ### Generic MCP client configuration
@@ -300,9 +322,10 @@ confirm the on/off switch is on.
 Read-only tokens get an `isError` response saying an administrator token is
 required.
 
-**A rule does not seem to apply.** Rules are three-dimensional and ANDed. A
-message must match every dimension that has an allow rule, and must not match
-any deny rule. `from`/`to` rules match the address, not the display name.
+**A rule does not seem to apply.** Each rule is one `from`/`to`/`subject`
+tuple: every non-empty field must match, and a deny rule always wins. With
+allow rules present, a message must match at least one of them. `from`/`to`
+rules match the address, not the display name.
 
 **`read_code` returns an empty `items` list.** The forced sync may have failed
 (`stale: true`), there may be no matching unread messages, or the messages were

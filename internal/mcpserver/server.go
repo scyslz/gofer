@@ -205,6 +205,36 @@ func numberArg(arguments map[string]any, key string) float64 {
 	return value
 }
 
+// ruleArgs reads the rule tuple, translating the legacy dimension+value form
+// into the matching field of a single rule.
+func ruleArgs(arguments map[string]any) (mode, from, to, subject string, err error) {
+	mode = strings.TrimSpace(stringArg(arguments, "mode"))
+	from = strings.TrimSpace(stringArg(arguments, "from"))
+	to = strings.TrimSpace(stringArg(arguments, "to"))
+	subject = strings.TrimSpace(stringArg(arguments, "subject"))
+	dimension := strings.TrimSpace(stringArg(arguments, "dimension"))
+	value := strings.TrimSpace(stringArg(arguments, "value"))
+	if dimension != "" || value != "" {
+		if dimension == "" || value == "" {
+			return "", "", "", "", fmt.Errorf("legacy dimension and value must be given together")
+		}
+		switch dimension {
+		case "from":
+			from = value
+		case "to":
+			to = value
+		case "subject":
+			subject = value
+		default:
+			return "", "", "", "", fmt.Errorf("dimension must be one of from, to, subject")
+		}
+	}
+	if from == "" && to == "" && subject == "" {
+		return "", "", "", "", fmt.Errorf("at least one of from, to, subject is required")
+	}
+	return mode, from, to, subject, nil
+}
+
 func stringSliceArg(arguments map[string]any, key string) []string {
 	values, ok := arguments[key].([]any)
 	if !ok {
@@ -305,19 +335,17 @@ func (s *Server) callTool(w http.ResponseWriter, ctx context.Context, id any, pr
 		}
 		writeToolResult(w, id, result, "")
 	case "add_rule", "remove_rule":
-		mode := stringArg(arguments, "mode")
-		dimension := stringArg(arguments, "dimension")
-		value := stringArg(arguments, "value")
-		if mode == "" || dimension == "" || value == "" {
-			writeToolResult(w, id, nil, "mode, dimension and value are required")
+		mode, from, to, subject, argErr := ruleArgs(arguments)
+		if argErr != nil {
+			writeToolResult(w, id, nil, argErr.Error())
 			return
 		}
 		var summary map[string]any
 		var err error
 		if name == "add_rule" {
-			summary, err = s.service.AddRule(principal, mode, dimension, value)
+			summary, err = s.service.AddRule(principal, mode, from, to, subject)
 		} else {
-			summary, err = s.service.RemoveRule(principal, mode, dimension, value)
+			summary, err = s.service.RemoveRule(principal, mode, from, to, subject)
 		}
 		if err != nil {
 			writeToolResult(w, id, nil, err.Error())

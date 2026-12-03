@@ -386,16 +386,16 @@ func requireAdmin(principal Principal) error {
 	return nil
 }
 
-func (s *MCPService) AddRule(principal Principal, mode, dimension, value string) (map[string]any, error) {
+func (s *MCPService) AddRule(principal Principal, mode, from, to, subject string) (map[string]any, error) {
 	if err := requireAdmin(principal); err != nil {
 		return nil, err
 	}
-	return s.security.AddRule(mode, dimension, value)
+	return s.security.AddRule(mode, from, to, subject)
 }
 
-func (s *MCPService) RemoveRule(principal Principal, mode, dimension, value string) (map[string]any, error) {
+func (s *MCPService) RemoveRule(principal Principal, mode, from, to, subject string) (map[string]any, error) {
 	if err := requireAdmin(principal); err != nil {
 		return nil, err
 	}
-	return s.security.RemoveRule(mode, dimension, value)
+	return s.security.RemoveRule(mode, from, to, subject)
 }

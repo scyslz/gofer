@@ -111,14 +111,14 @@ func (f *fakeAdapter) snapshot() (syncs int, marked []string) {
 }
 
 const strictTestConfig = `{
-  "allow": {"from": ["*@example.test"], "to": [], "subject": ["*verification*"]},
-  "deny": {"from": [], "to": [], "subject": ["*password*"]},
+  "allow": [{"from": "*@example.test", "subject": "*verification*"}],
+  "deny": [{"subject": "*password*"}],
   "search_keywords": ["code", "otp"]
 }`
 
 const openTestConfig = `{
-  "allow": {"from": ["*@example.test"], "to": [], "subject": []},
-  "deny": {"from": [], "to": [], "subject": []},
+  "allow": [{"from": "*@example.test"}],
+  "deny": [],
   "search_keywords": ["code", "otp"]
 }`
 
@@ -432,6 +432,20 @@ func TestToolSpecsIncludeNewToolsAndParameters(t *testing.T) {
 	if param.Name != "message_ids" || param.Type != "array" || param.Items != "string" {
 		t.Fatalf("message_ids param = %#v", param)
 	}
+	for _, name := range []string{"add_rule", "remove_rule"} {
+		params := map[string]ToolParam{}
+		for _, parameter := range specs[name].Parameters {
+			params[parameter.Name] = parameter
+		}
+		for _, want := range []string{"mode", "from", "to", "subject"} {
+			if _, ok := params[want]; !ok {
+				t.Fatalf("%s missing %s", name, want)
+			}
+		}
+		if _, ok := params["dimension"]; ok {
+			t.Fatalf("%s still exposes legacy dimension", name)
+		}
+	}
 }
 
 func TestTokenPermissionAndAllRuleDimensions(t *testing.T) {
@@ -449,16 +463,19 @@ func TestTokenPermissionAndAllRuleDimensions(t *testing.T) {
 	}
 	service := NewService(writeConfig(t, openTestConfig), newFakeAdapter())
 	for _, mode := range []string{"allow", "deny"} {
-		for _, dimension := range []string{"from", "to", "subject"} {
-			value := "rule-" + mode + "-" + dimension
-			if _, err := service.AddRule(reader, mode, dimension, value); err == nil {
-				t.Fatalf("reader changed %s/%s", mode, dimension)
+		for _, rule := range []Rule{
+			{From: "rule-" + mode + "-from@example.test"},
+			{To: "rule-" + mode + "-to@example.test"},
+			{Subject: "*" + mode + "-subject*"},
+		} {
+			if _, err := service.AddRule(reader, mode, rule.From, rule.To, rule.Subject); err == nil {
+				t.Fatalf("reader changed %s/%v", mode, rule)
 			}
-			if _, err := service.AddRule(admin, mode, dimension, value); err != nil {
-				t.Fatalf("admin could not add %s/%s: %v", mode, dimension, err)
+			if _, err := service.AddRule(admin, mode, rule.From, rule.To, rule.Subject); err != nil {
+				t.Fatalf("admin could not add %s/%v: %v", mode, rule, err)
 			}
-			if _, err := service.RemoveRule(admin, mode, dimension, value); err != nil {
-				t.Fatalf("admin could not remove %s/%s: %v", mode, dimension, err)
+			if _, err := service.RemoveRule(admin, mode, rule.From, rule.To, rule.Subject); err != nil {
+				t.Fatalf("admin could not remove %s/%v: %v", mode, rule, err)
 			}
 		}
 	}

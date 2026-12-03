@@ -82,20 +82,22 @@ func ToolSpecs() []ToolSpec {
 		},
 		{
 			Name:        "add_rule",
-			Description: "Add an allow/deny rule for from, to or subject. Admin token only.",
+			Description: "Add one allow/deny rule. All non-empty fields must match; at least one is required. Admin token only.",
 			Parameters: []ToolParam{
 				{Name: "mode", Type: "string", Required: true, Enum: []string{"allow", "deny"}, Description: "allow or deny"},
-				{Name: "dimension", Type: "string", Required: true, Enum: []string{"from", "to", "subject"}, Description: "from, to or subject"},
-				{Name: "value", Type: "string", Required: true, Description: "Rule value, e.g. *@example.com or *code*."},
+				{Name: "from", Type: "string", Description: "Sender address or pattern, e.g. *@example.com."},
+				{Name: "to", Type: "string", Description: "Recipient address or pattern."},
+				{Name: "subject", Type: "string", Description: "Subject pattern, e.g. *code*."},
 			},
 		},
 		{
 			Name:        "remove_rule",
-			Description: "Remove an allow/deny rule for from, to or subject. Admin token only.",
+			Description: "Remove one allow/deny rule whose from/to/subject match exactly. Admin token only.",
 			Parameters: []ToolParam{
 				{Name: "mode", Type: "string", Required: true, Enum: []string{"allow", "deny"}, Description: "allow or deny"},
-				{Name: "dimension", Type: "string", Required: true, Enum: []string{"from", "to", "subject"}, Description: "from, to or subject"},
-				{Name: "value", Type: "string", Required: true, Description: "Rule value to remove."},
+				{Name: "from", Type: "string", Description: "Sender address or pattern of the rule."},
+				{Name: "to", Type: "string", Description: "Recipient address or pattern of the rule."},
+				{Name: "subject", Type: "string", Description: "Subject pattern of the rule."},
 			},
 		},
 	}

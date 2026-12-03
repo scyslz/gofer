@@ -172,38 +172,57 @@ templ mcpRulesCard(data MCPSettingsData) {
 	</div>
 }
 
-templ mcpRuleGroup(mode string, label string, rules map[string][]string) {
+templ mcpRuleGroup(mode string, label string, rules []mcpserver.Rule) {
 	<div class="border-t border-border/60 pt-4" data-mcp-rule-group={ mode }>
 		<h4 class="text-sm font-medium text-foreground mb-2">{ label }</h4>
-		<div class="space-y-1.5">
-			@mcpRuleRow(mode, "from", i18n.T(ctx, "settings.mcp.rules.from"), rules["from"])
-			@mcpRuleRow(mode, "to", i18n.T(ctx, "settings.mcp.rules.to"), rules["to"])
-			@mcpRuleRow(mode, "subject", i18n.T(ctx, "settings.mcp.rules.subject"), rules["subject"])
-		</div>
+		if len(rules) == 0 {
+			<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.rules.none") }</span>
+		} else {
+			<div class="space-y-1.5">
+				for _, rule := range rules {
+					@mcpRuleRow(mode, rule)
+				}
+			</div>
+		}
 	</div>
 }
 
-templ mcpRuleRow(mode string, dimension string, label string, values []string) {
-	<div class="flex items-center gap-2">
-		<span class="text-xs font-medium text-foreground shrink-0 sm:w-20">{ label }</span>
-		<div class="flex flex-wrap gap-1.5 min-w-0 flex-1">
-			if len(values) == 0 {
-				<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.rules.none") }</span>
-			}
-			for _, value := range values {
-				<form hx-post="/api/settings/mcp/rules/delete" hx-target="#mcp-content" hx-swap="outerHTML" class="inline-flex">
-					<input type="hidden" name="mode" value={ mode }/>
-					<input type="hidden" name="dimension" value={ dimension }/>
-					<input type="hidden" name="value" value={ value }/>
-					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Class: "gap-1.5 max-w-full"}) {
-						<span class="truncate">{ value }</span>
-						<span class="sr-only">{ i18n.T(ctx, "settings.mcp.rules.remove") }</span>
-						<span aria-hidden="true">×</span>
-					}
-				</form>
-			}
+templ mcpRuleRow(mode string, rule mcpserver.Rule) {
+	<div class="flex flex-col gap-2 rounded-md border border-border/60 bg-background/40 px-3 py-2 sm:flex-row sm:items-center" data-mcp-rule-row>
+		<span class="text-xs font-medium text-foreground shrink-0 sm:w-20">{ mode }</span>
+		<div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+			<span class="inline-flex min-w-0 items-center gap-1" data-mcp-rule-field="from">
+				<span class="text-muted-foreground">{ i18n.T(ctx, "settings.mcp.rules.from") }</span>
+				@mcpRuleField(rule.From)
+			</span>
+			<span class="inline-flex min-w-0 items-center gap-1" data-mcp-rule-field="to">
+				<span class="text-muted-foreground">{ i18n.T(ctx, "settings.mcp.rules.to") }</span>
+				@mcpRuleField(rule.To)
+			</span>
+			<span class="inline-flex min-w-0 items-center gap-1" data-mcp-rule-field="subject">
+				<span class="text-muted-foreground">{ i18n.T(ctx, "settings.mcp.rules.subject") }</span>
+				@mcpRuleField(rule.Subject)
+			</span>
 		</div>
+		<form hx-post="/api/settings/mcp/rules/delete" hx-target="#mcp-content" hx-swap="outerHTML" class="shrink-0">
+			<input type="hidden" name="mode" value={ mode }/>
+			<input type="hidden" name="from" value={ rule.From }/>
+			<input type="hidden" name="to" value={ rule.To }/>
+			<input type="hidden" name="subject" value={ rule.Subject }/>
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Class: "gap-1.5 max-w-full"}) {
+				<span class="sr-only">{ i18n.T(ctx, "settings.mcp.rules.remove") }</span>
+				<span aria-hidden="true">×</span>
+			}
+		</form>
 	</div>
+}
+
+templ mcpRuleField(value string) {
+	if value == "" {
+		<span class="text-muted-foreground">—</span>
+	} else {
+		<span class="truncate text-foreground">{ value }</span>
+	}
 }
 
 templ mcpTokensCard(data MCPSettingsData) {

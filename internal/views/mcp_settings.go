@@ -12,8 +12,8 @@ import (
 type MCPSettingsData struct {
 	Available    bool
 	Enabled      bool
-	Allow        map[string][]string
-	Deny         map[string][]string
+	Allow        []mcpserver.Rule
+	Deny         []mcpserver.Rule
 	Tools        []mcpserver.ToolSpec
 	Tokens       []mcpserver.TokenView
 	OneTimeToken string
