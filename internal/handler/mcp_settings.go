@@ -25,6 +25,7 @@ func (h *Handler) registerMCPSettingsRoutes(register func(string, http.HandlerFu
 		return
 	}
 	register("POST /api/settings/mcp/rules", h.handleMCPAddRule)
+	register("POST /api/settings/mcp/rules/update", h.handleMCPUpdateRule)
 	register("POST /api/settings/mcp/rules/delete", h.handleMCPRemoveRule)
 	register("POST /api/settings/mcp/tokens", h.handleMCPCreateToken)
 	register("POST /api/settings/mcp/tokens/revoke", h.handleMCPRevokeToken)
@@ -155,6 +156,68 @@ func (h *Handler) handleMCPAddRule(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.mcpStore.AddRule(r.Context(), mode, from, to, subject); err != nil {
 		log.Printf("save MCP rule: %v", err)
+		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.save_failed"))
+		return
+	}
+	h.renderMCPFragment(w, r, "", "")
+}
+
+// mcpRuleFieldsFrom reads one rule tuple from the given form prefixes, so the
+// update handler can read both the old and the new rule.
+func mcpRuleFieldsFrom(r *http.Request, prefix string) (from, to, subject string, ok bool) {
+	from = strings.TrimSpace(r.FormValue(prefix + "from"))
+	to = strings.TrimSpace(r.FormValue(prefix + "to"))
+	subject = strings.TrimSpace(r.FormValue(prefix + "subject"))
+	if from == "" && to == "" && subject == "" {
+		return "", "", "", false
+	}
+	for _, field := range []string{from, to, subject} {
+		if len(field) > 400 {
+			return "", "", "", false
+		}
+	}
+	return from, to, subject, true
+}
+
+// mcpRuleFieldsValues reads from/to/subject without requiring a non-empty set,
+// so an edit form can blank out individual fields (but not all of them).
+func mcpRuleFieldsValues(r *http.Request, prefix string) (from, to, subject string, ok bool) {
+	from = strings.TrimSpace(r.FormValue(prefix + "from"))
+	to = strings.TrimSpace(r.FormValue(prefix + "to"))
+	subject = strings.TrimSpace(r.FormValue(prefix + "subject"))
+	for _, field := range []string{from, to, subject} {
+		if len(field) > 400 {
+			return "", "", "", false
+		}
+	}
+	return from, to, subject, true
+}
+
+func (h *Handler) handleMCPUpdateRule(w http.ResponseWriter, r *http.Request) {
+	if !h.mcpAllowed(w, r) {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_form"))
+		return
+	}
+	mode := r.FormValue("mode")
+	if mode != "allow" && mode != "deny" {
+		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_rule"))
+		return
+	}
+	oldFrom, oldTo, oldSubject, ok := mcpRuleFieldsFrom(r, "old_")
+	if !ok {
+		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_rule"))
+		return
+	}
+	newFrom, newTo, newSubject, ok := mcpRuleFieldsValues(r, "new_")
+	if !ok || (newFrom == "" && newTo == "" && newSubject == "") {
+		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.invalid_rule"))
+		return
+	}
+	if err := h.mcpStore.UpdateRule(r.Context(), mode, oldFrom, oldTo, oldSubject, newFrom, newTo, newSubject); err != nil {
+		log.Printf("update MCP rule: %v", err)
 		h.renderMCPFragment(w, r, "", i18n.T(r.Context(), "settings.mcp.error.save_failed"))
 		return
 	}

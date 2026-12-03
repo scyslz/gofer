@@ -48,7 +48,7 @@ func TestSettingsStoreSeedsDefaultsOnce(t *testing.T) {
 	if !snapshot.Enabled {
 		t.Fatal("a fresh store must be enabled")
 	}
-	if !hasRule(snapshot.Allow, Rule{Subject: "*code*"}) {
+	if len(snapshot.Allow) == 0 || !strings.Contains(snapshot.Allow[0].Subject, "*code*") {
 		t.Fatal("default subject rules were not seeded")
 	}
 	raw, err := db.GetSetting(context.Background(), "mcp_owner", SettingsKey)

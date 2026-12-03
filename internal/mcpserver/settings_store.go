@@ -242,6 +242,16 @@ func (s *SettingsStore) RemoveRule(ctx context.Context, mode, from, to, subject 
 	return s.persistLocked(ctx)
 }
 
+// UpdateRule edits one rule in place and persists the whole settings row.
+func (s *SettingsStore) UpdateRule(ctx context.Context, mode, oldFrom, oldTo, oldSubject, newFrom, newTo, newSubject string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.config.UpdateRule(mode, oldFrom, oldTo, oldSubject, newFrom, newTo, newSubject); err != nil {
+		return err
+	}
+	return s.persistLocked(ctx)
+}
+
 // CreateToken returns the plaintext exactly once. The caller must show it to
 // the person who created the token; nothing else keeps the plaintext.
 func (s *SettingsStore) CreateToken(ctx context.Context, name string, admin bool) (string, TokenView, error) {

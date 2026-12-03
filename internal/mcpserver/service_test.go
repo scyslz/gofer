@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -50,6 +51,37 @@ func (f *fakeAdapter) SearchUnread(_ context.Context, query mcpadapter.SearchQue
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var result []mcpadapter.Message
+	if query.Text == "" {
+		// Empty text lists the whole unread mailbox, like the real adapter.
+		var ids []string
+		byID := map[string]mcpadapter.Message{}
+		for _, messages := range f.messages {
+			for _, message := range messages {
+				if query.AccountID != "" && message.AccountID != query.AccountID {
+					continue
+				}
+				if _, ok := byID[message.ID]; ok {
+					continue
+				}
+				byID[message.ID] = message
+				ids = append(ids, message.ID)
+			}
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			result = append(result, byID[id])
+		}
+		if offset := query.Offset; offset > 0 {
+			if offset >= len(result) {
+				return nil, nil
+			}
+			result = result[offset:]
+		}
+		if limit := query.Limit; limit > 0 && len(result) > limit {
+			result = result[:limit]
+		}
+		return result, nil
+	}
 	for _, message := range f.messages[query.Text] {
 		if query.AccountID != "" && message.AccountID != query.AccountID {
 			continue

@@ -69,20 +69,19 @@ token 只以 HMAC-SHA256（Gofer 的 `secret.key`）哈希保存，明文只在 
 ```json
 {
   "allow": [
-    {"subject": "*code*"},
+    {"subject": "*code*, *otp*, *验证码*"},
     {"from": "*@163.com", "subject": "*验证码*"}
   ],
   "deny": [
-    {"from": "*@gmail.com"},
-    {"subject": "*重置密码*"},
-    {"subject": "*登录*"}
+    {"from": "*@gmail.com, *@outlook.com"},
+    {"subject": "*重置密码*, *登录*"}
   ],
   "search_keywords": ["code", "otp", "pin", "verification", "验证码", "校验码", "一次性", "登录码", "动态码"],
   "admin_token": "可选"
 }
 ```
 
-规则是一条整体 `(from, to, subject)`：非空字段必须全部命中（AND），空字段表示不限；deny 优先；没有 allow 规则时放行，否则命中任一 allow 规则才放行。`from`/`to` 支持精确、`*@域名`、域名后缀（不区分大小写）；`subject` 支持精确与 `*关键词*`（不区分大小写）；不支持正则；`*`（`from`/`to` 也可写 `*@*`）表示匹配所有——放 deny 即全拦、放 allow 即全放行（仍受 deny 约束）。旧的 `{"from":[...],"to":[...],"subject":[...]}` 维度格式会自动迁移成单字段规则，持久化时写回数组格式。默认配置预置常用验证码 allow 规则，并内置一组 deny：Gmail/Outlook/Hotmail/Live/iCloud 发件人，以及密码重置、登录、证券类主题（deny 优先，`*登录*` 会覆盖 allow 的 `*登录码*`，这是有意为之）。管理员可在 UI 删除对应 deny 规则放行，已删除的规则不会在重启后自动加回。完整默认列表见 [`docs/mcp.md`](../../docs/mcp.md)。
+规则是一条整体 `(from, to, subject)`：非空字段必须全部命中（AND），空字段表示不限；同一字段内用逗号分隔多个值，值之间 OR。deny 优先；没有 allow 规则时放行，否则命中任一 allow 规则才放行。`from`/`to` 支持精确、`*@域名`、域名后缀（不区分大小写）；`subject` 支持精确与 `*关键词*`（不区分大小写）；不支持正则；`*`（`from`/`to` 也可写 `*@*`）表示匹配所有——放 deny 即全拦、放 allow 即全放行（仍受 deny 约束）。旧的 `{"from":[...],"to":[...],"subject":[...]}` 维度格式会自动迁移成单字段规则，持久化时写回数组格式。默认配置用三条紧凑规则覆盖常用验证码 allow 与 Gmail/Outlook/Hotmail/Live/iCloud、密码重置、登录、证券类 deny（deny 优先，`*登录*` 会覆盖 allow 的 `*登录码*`，这是有意为之）。设置页的 Allow/Deny 默认折叠，可展开后编辑或删除整条规则。管理员可在 UI 删除对应 deny 规则放行，已删除的规则不会在重启后自动加回。完整默认列表见 [`docs/mcp.md`](../../docs/mcp.md)。
 
 只读 token 可以调用 `read_code` / `read_mail` / `mark_read` / `list_accounts`；`add_rule` / `remove_rule` 需要管理员 token（`GOFER_MCP_ADMIN_TOKEN` 或 `mcp.json` 的 `admin_token`）。token 常量时间比较，只保留 SHA-256 前缀用于 5 秒节流，绝不回显或写日志。
 

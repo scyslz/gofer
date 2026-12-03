@@ -40,11 +40,18 @@ func New(db *storage.DB, syncer syncStarter, hooks mutationHooks, userID string)
 }
 
 // SearchUnread calls the same storage query the mail list uses, scoped to the
-// MCP user. Query text is the FTS search term; no body is loaded.
+// MCP user. Query text is the FTS search term; no body is loaded. An empty
+// text lists plain unread mail, which lets the caller walk the whole unread
+// mailbox and filter it with the MCP allow/deny rules instead of pre-selecting
+// messages by keyword.
 func (a *Adapter) SearchUnread(ctx context.Context, query SearchQuery) ([]Message, error) {
 	limit := query.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 100
+	}
+	offset := query.Offset
+	if offset < 0 {
+		offset = 0
 	}
 	filters := models.EmailFilters{
 		Unread:    true,
@@ -56,7 +63,7 @@ func (a *Adapter) SearchUnread(ctx context.Context, query SearchQuery) ([]Messag
 	if query.AccountID != "" {
 		filters.AccountID = query.AccountID
 	}
-	page, err := a.db.GetMailSearchPageForUser(ctx, a.userID, models.MailSearchScope{Kind: models.MailSearchAll}, 0, limit, filters)
+	page, err := a.db.GetMailSearchPageForUser(ctx, a.userID, models.MailSearchScope{Kind: models.MailSearchAll}, offset, limit, filters)
 	if err != nil {
 		return nil, err
 	}

@@ -247,23 +247,35 @@ Both `add_rule` and `remove_rule` return rule counts:
 
 ### Default rules
 
-A fresh configuration ships with these one-field rules:
+A fresh configuration ships with three compact rules:
 
-- **Allow subjects** for common verification mail: `*code*`, `*otp*`, `*pin*`,
-  `*verification*`, `*验证码*`, `*校验码*`, `*一次性*`, `*登录码*`, `*动态码*`.
-- **Deny senders** for account-heavy providers: `*@gmail.com`, `*@outlook.com`,
-  `*@hotmail.com`, `*@live.com`, `*@icloud.com`.
-- **Deny subjects** for sensitive or account mail:
-  - password resets: `*重置密码*`, `*密码重置*`, `*reset password*`,
-    `*password reset*`, `*change password*`, `*更改密码*`;
-  - logins: `*登录*`, `*login*`, `*sign in*`, `*sign-in*`;
-  - securities: `*证券*`, `*券商*`, `*securities*`.
+```json
+{
+  "allow": [
+    {"subject": "*code*, *otp*, *pin*, *verification*, *验证码*, *校验码*, *一次性*, *登录码*, *动态码*"}
+  ],
+  "deny": [
+    {"from": "*@gmail.com, *@outlook.com, *@hotmail.com, *@live.com, *@icloud.com"},
+    {"subject": "*重置密码*, *密码重置*, *reset password*, *password reset*, *change password*, *更改密码*, *登录*, *login*, *sign in*, *sign-in*, *证券*, *券商*, *securities*"}
+  ]
+}
+```
+
+- The allow rule admits verification mail whose subject contains any of its
+  listed terms.
+- The first deny rule blocks all mail from those account-heavy providers; the
+  second blocks password resets, logins and securities mail.
 
 Because `deny` is evaluated first, the default `*登录*` deny deliberately
-overrides the `*登录码*` allow rule, so login mail is blocked out of the box. A
+overrides the `*登录码*` allow term, so login mail is blocked out of the box. A
 message that matches any deny rule is skipped. To let such mail through,
-**delete the matching deny rule in Settings → MCP**; deleted rules are not
-re-added on restart.
+**delete or edit the matching deny rule in Settings → MCP**; deleted rules are
+not re-added on restart.
+
+In Settings → MCP the Allow and Deny lists start collapsed: click a group to
+expand it, then use **Edit** on a row to change its three fields or the `×`
+button to delete it. Editing and deleting act on the whole rule, and the
+settings page saves each change immediately.
 
 ## Examples
 

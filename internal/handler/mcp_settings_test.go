@@ -153,6 +153,46 @@ func TestMCPSettingsAddRuleCombinesFields(t *testing.T) {
 	}
 }
 
+func TestMCPSettingsUpdateRule(t *testing.T) {
+	h := mcpTestHandler(t)
+	rule := mcpserver.Rule{From: "*@example.com", Subject: "*code*"}
+	if err := h.mcpStore.AddRule(context.Background(), "allow", rule.From, rule.To, rule.Subject); err != nil {
+		t.Fatal(err)
+	}
+	recorder := mcpPost(t, h.handleMCPUpdateRule, "/api/settings/mcp/rules/update", url.Values{
+		"mode":        {"allow"},
+		"old_from":    {rule.From},
+		"old_subject": {rule.Subject},
+		"new_from":    {"*@example.net"},
+		"new_subject": {"*otp*"},
+	}, auth.ModePersonal)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("update rule = %d %s", recorder.Code, recorder.Body.String())
+	}
+	allow := h.mcpStore.Snapshot().Allow
+	if !mcpContains(allow, mcpserver.Rule{From: "*@example.net", Subject: "*otp*"}) {
+		t.Fatalf("updated rule not saved: %#v", allow)
+	}
+	if mcpContains(allow, rule) {
+		t.Fatal("old rule still present after update")
+	}
+
+	// Empty new tuple and unknown old tuple are rejected without changing rules.
+	for _, values := range []url.Values{
+		{"mode": {"allow"}, "old_from": {rule.From}, "new_from": {"   "}},
+		{"mode": {"allow"}, "old_from": {"missing@example.test"}, "new_from": {"x@example.test"}},
+		{"mode": {"maybe"}, "old_from": {"x@example.test"}, "new_from": {"y@example.test"}},
+	} {
+		recorder = mcpPost(t, h.handleMCPUpdateRule, "/api/settings/mcp/rules/update", values, auth.ModePersonal)
+		if strings.Contains(recorder.Body.String(), "invalid_form") {
+			t.Fatalf("unexpected invalid form for %v", values)
+		}
+	}
+	if got := h.mcpStore.Snapshot().Allow; !mcpContains(got, mcpserver.Rule{From: "*@example.net", Subject: "*otp*"}) || mcpContains(got, rule) {
+		t.Fatalf("invalid updates changed the rules: %#v", got)
+	}
+}
+
 func TestMCPSettingsRemoveRuleByTuple(t *testing.T) {
 	h := mcpTestHandler(t)
 	rule := mcpserver.Rule{From: "*@example.com", To: "me@example.net", Subject: "*code*"}

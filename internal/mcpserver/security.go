@@ -175,35 +175,11 @@ func (c *SecurityConfig) UnmarshalJSON(data []byte) error {
 // through.
 const DefaultConfigJSON = `{
   "allow": [
-    {"subject": "*code*"},
-    {"subject": "*otp*"},
-    {"subject": "*pin*"},
-    {"subject": "*verification*"},
-    {"subject": "*验证码*"},
-    {"subject": "*校验码*"},
-    {"subject": "*一次性*"},
-    {"subject": "*登录码*"},
-    {"subject": "*动态码*"}
+    {"subject": "*code*, *otp*, *pin*, *verification*, *验证码*, *校验码*, *一次性*, *登录码*, *动态码*"}
   ],
   "deny": [
-    {"from": "*@gmail.com"},
-    {"from": "*@outlook.com"},
-    {"from": "*@hotmail.com"},
-    {"from": "*@live.com"},
-    {"from": "*@icloud.com"},
-    {"subject": "*重置密码*"},
-    {"subject": "*密码重置*"},
-    {"subject": "*reset password*"},
-    {"subject": "*password reset*"},
-    {"subject": "*change password*"},
-    {"subject": "*更改密码*"},
-    {"subject": "*登录*"},
-    {"subject": "*login*"},
-    {"subject": "*sign in*"},
-    {"subject": "*sign-in*"},
-    {"subject": "*证券*"},
-    {"subject": "*券商*"},
-    {"subject": "*securities*"}
+    {"from": "*@gmail.com, *@outlook.com, *@hotmail.com, *@live.com, *@icloud.com"},
+    {"subject": "*重置密码*, *密码重置*, *reset password*, *password reset*, *change password*, *更改密码*, *登录*, *login*, *sign in*, *sign-in*, *证券*, *券商*, *securities*"}
   ],
   "search_keywords": ["code", "otp", "pin", "verification", "验证码", "校验码", "一次性", "登录码", "动态码"]
 }
@@ -368,6 +344,40 @@ func (c *SecurityConfig) AddRule(mode, from, to, subject string) (map[string]any
 
 func (c *SecurityConfig) RemoveRule(mode, from, to, subject string) (map[string]any, error) {
 	return c.changeRule(mode, Rule{From: from, To: to, Subject: subject}, false)
+}
+
+// UpdateRule replaces the rule matching the old tuple with the new one. The old
+// rule must exist and the new one must have at least one field.
+func (c *SecurityConfig) UpdateRule(mode, oldFrom, oldTo, oldSubject, newFrom, newTo, newSubject string) (map[string]any, error) {
+	if mode != "allow" && mode != "deny" {
+		return nil, fmt.Errorf("mode must be 'allow' or 'deny'")
+	}
+	oldRule := normalizeRule(Rule{From: oldFrom, To: oldTo, Subject: oldSubject})
+	newRule := normalizeRule(Rule{From: newFrom, To: newTo, Subject: newSubject})
+	if newRule.Empty() {
+		return nil, fmt.Errorf("at least one of from, to, subject is required")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set := &c.Allow
+	if mode == "deny" {
+		set = &c.Deny
+	}
+	found := false
+	for index, existing := range *set {
+		if existing == oldRule {
+			(*set)[index] = newRule
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("rule not found")
+	}
+	if err := c.persistLocked(); err != nil {
+		return nil, err
+	}
+	return c.summaryLocked(), nil
 }
 
 func (c *SecurityConfig) changeRule(mode string, rule Rule, add bool) (map[string]any, error) {

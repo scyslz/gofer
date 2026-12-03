@@ -1,9 +1,11 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -236,25 +238,87 @@ func TestLegacyDimensionConfigMigratesToRules(t *testing.T) {
 	}
 }
 
-func TestDefaultConfigDenyRules(t *testing.T) {
+func TestUpdateRuleReplacesTuple(t *testing.T) {
+	config := writeConfig(t, `{"allow":[{"from":"a@example.test","subject":"*code*"}],"deny":[]}`)
+	if _, err := config.UpdateRule("allow", "a@example.test", "", "*code*", "b@example.test", "", "*otp*"); err != nil {
+		t.Fatal(err)
+	}
+	allow, _, _ := config.RulesSnapshot()
+	if len(allow) != 1 || allow[0] != (Rule{From: "b@example.test", Subject: "*otp*"}) {
+		t.Fatalf("updated rules = %#v", allow)
+	}
+	if _, err := config.UpdateRule("allow", "missing@example.test", "", "", "c@example.test", "", ""); err == nil {
+		t.Fatal("updating a missing rule must fail")
+	}
+	if _, err := config.UpdateRule("allow", "b@example.test", "", "*otp*", "", "", ""); err == nil {
+		t.Fatal("an all-empty new rule must be rejected")
+	}
+}
+
+func TestSettingsStoreUpdateRulePersists(t *testing.T) {
+	store, _, db := newTestStore(t)
+	if err := store.AddRule(context.Background(), "deny", "a@example.test", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateRule(context.Background(), "deny", "a@example.test", "", "", "", "", "*password*"); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := reloadStore(t, db)
+	if !hasRule(reloaded.Snapshot().Deny, Rule{Subject: "*password*"}) {
+		t.Fatalf("updated rule not persisted: %#v", reloaded.Snapshot().Deny)
+	}
+	if hasRule(reloaded.Snapshot().Deny, Rule{From: "a@example.test"}) {
+		t.Fatal("old rule still present after update")
+	}
+}
+
+func TestDefaultConfigUsesMergedRules(t *testing.T) {
 	config := writeConfig(t, DefaultConfigJSON)
 	allow, deny, _ := config.RulesSnapshot()
+	if len(allow) != 1 || len(deny) != 2 {
+		t.Fatalf("default rules = %d allow, %d deny; want 1 and 2", len(allow), len(deny))
+	}
 	for _, want := range []string{"*@gmail.com", "*@outlook.com", "*@hotmail.com", "*@live.com", "*@icloud.com"} {
-		if !hasRule(deny, Rule{From: want}) {
-			t.Fatalf("default deny missing %q: %#v", want, deny)
+		if !strings.Contains(deny[0].From, want) {
+			t.Fatalf("default deny.from missing %q: %#v", want, deny[0])
 		}
 	}
 	for _, want := range []string{
 		"*重置密码*", "*密码重置*", "*reset password*", "*password reset*", "*change password*", "*更改密码*",
 		"*登录*", "*login*", "*sign in*", "*sign-in*", "*证券*", "*券商*", "*securities*",
 	} {
-		if !hasRule(deny, Rule{Subject: want}) {
-			t.Fatalf("default deny missing %q: %#v", want, deny)
+		if !strings.Contains(deny[1].Subject, want) {
+			t.Fatalf("default deny.subject missing %q: %#v", want, deny[1])
 		}
 	}
 	for _, want := range []string{"*code*", "*verification*", "*登录码*"} {
-		if !hasRule(allow, Rule{Subject: want}) {
-			t.Fatalf("default allow missing %q: %#v", want, allow)
+		if !strings.Contains(allow[0].Subject, want) {
+			t.Fatalf("default allow.subject missing %q: %#v", want, allow[0])
+		}
+	}
+}
+
+// TestDefaultConfigMergedRulesMatchSameMail pins the behavior before and after
+// the defaults were merged into comma-separated rules: deny stays first, so
+// *登录* still overrides the *登录码* allow.
+func TestDefaultConfigMergedRulesMatchSameMail(t *testing.T) {
+	config := writeConfig(t, DefaultConfigJSON)
+	for _, testCase := range []struct {
+		name    string
+		from    string
+		subject string
+		allowed bool
+	}{
+		{"gmail denied", "someone@gmail.com", "Your verification code", false},
+		{"outlook denied", "alerts@outlook.com", "Your code is 123456", false},
+		{"securities denied", "noreply@example.test", "证券开户验证码 123456", false},
+		{"login denied over code allow", "noreply@example.test", "登录验证码 123456", false},
+		{"verification allowed", "noreply@example.test", "您的验证码是 123456", true},
+		{"otp allowed", "noreply@example.test", "Your OTP", true},
+		{"unknown subject denied by allow list", "noreply@example.test", "Weekly news", false},
+	} {
+		if got := config.Allows(testCase.from, "me@example.net", testCase.subject); got != testCase.allowed {
+			t.Errorf("%s: Allows(%q, %q) = %v, want %v", testCase.name, testCase.from, testCase.subject, got, testCase.allowed)
 		}
 	}
 }

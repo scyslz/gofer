@@ -36,6 +36,23 @@ func TestMCPSettingsTabRendersInSettingsPage(t *testing.T) {
 	if got := strings.Count(html, "data-mcp-rule-row"); got != 3 {
 		t.Fatalf("rule rows = %d, want 3 (two allow, one deny)", got)
 	}
+	// Each group is a native details element without open, so it starts collapsed.
+	if got := strings.Count(html, "data-mcp-rule-group"); got != 2 {
+		t.Fatalf("rule groups = %d, want 2", got)
+	}
+	if !strings.Contains(html, "<details") || strings.Contains(html, "<details open") {
+		t.Fatal("rule groups must render collapsed <details> by default")
+	}
+	if !strings.Contains(html, "Allow") || !strings.Contains(html, "(2)") {
+		t.Fatal("group heading with rule count missing")
+	}
+	// Every rule has an inline edit form posting to the update route.
+	if got := strings.Count(html, "data-mcp-rule-edit"); got != 3 {
+		t.Fatalf("edit entries = %d, want 3", got)
+	}
+	if !strings.Contains(html, "/api/settings/mcp/rules/update") || !strings.Contains(html, "old_from") {
+		t.Fatal("edit form is missing the update route or old tuple")
+	}
 	// Empty rule fields render as a dash, not as a missing cell.
 	if !strings.Contains(html, "—") {
 		t.Fatal("empty rule fields were not rendered")
