@@ -36,14 +36,16 @@ type Account struct {
 }
 
 // SearchQuery narrows an unread mail search. Text is an optional full-text
-// term; an empty Text returns plain unread mail, newest first, which is what
-// the MCP tools use so the allow rules decide what is visible instead of a
-// hardcoded keyword list. Offset pages through the result.
+// term; an empty Text returns plain mail, newest first, which is what the MCP
+// tools use so the allow rules decide what is visible instead of a hardcoded
+// keyword list. Offset pages through the result. IncludeRead also returns
+// messages that are already read; the default stays unread-only.
 type SearchQuery struct {
-	Text      string
-	AccountID string
-	Limit     int
-	Offset    int
+	Text        string
+	AccountID   string
+	Limit       int
+	Offset      int
+	IncludeRead bool
 }
 
 // SyncResult reports the run and whether the sync timed out (stale).

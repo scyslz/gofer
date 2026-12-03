@@ -97,9 +97,9 @@ token 只以 HMAC-SHA256（Gofer 的 `secret.key`）哈希保存，明文只在 
 
 ## tools 与返回结构
 
-`read_code(limit=20≤100, account_id?, service?, subject_contains?, since?, max_age_minutes?)`、`read_mail(同 read_code 参数)`、`mark_read(message_ids 1..100)`、`list_accounts()`、`add_rule(mode, from?, to?, subject?)`、`remove_rule(mode, from?, to?, subject?)`（一次一条三元组规则，至少一个字段非空）。
+`read_code(limit=20≤100, account_id?, service?, subject_contains?, since?, max_age_minutes?, include_read?)`、`read_mail(同 read_code 参数)`、`mark_read(message_ids 1..100)`、`list_accounts()`、`add_rule(mode, from?, to?, subject?)`、`remove_rule(mode, from?, to?, subject?)`（一次一条三元组规则，至少一个字段非空）。
 
-`read_code` 顺序：强制同步（180 秒等 `manual-sync-complete`，超时/失败置 `stale:true`，同 token 5 秒节流）→ 未读搜索（关键词轮换）→ 安全过滤 → `service`/`subject_contains` 叠加收窄 → `since`/`max_age_minutes` 时间过滤（同时给取更严格；无法解析 `received_at` 时跳过）→ 读正文 → 提取 → 一次性返回全部命中项，**不改已读状态**。服务端不去重、不判有效期，由 AI 按 `received_at` 判断。
+`read_code` 顺序：强制同步（180 秒等 `manual-sync-complete`，超时/失败置 `stale:true`，同 token 5 秒节流）→ 倒序翻页扫描（默认只扫未读；`include_read=true` 时也扫已读）→ 安全过滤（allow/deny 规则决定可见范围） → `service`/`subject_contains` 叠加收窄 → `since`/`max_age_minutes` 时间过滤（同时给取更严格；无法解析 `received_at` 时跳过）→ 读正文 → 提取 → 一次性返回全部命中项，**不改已读状态**。服务端不去重、不判有效期，由 AI 按 `received_at` 判断。
 
 ```json
 {"stale":false,"items":[{"message_id":"1","account_id":"acc_x","from":"noreply@example.test",

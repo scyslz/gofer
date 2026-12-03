@@ -3,6 +3,7 @@ package views
 import (
 	"bytes"
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -56,6 +57,26 @@ func TestMCPSettingsTabRendersInSettingsPage(t *testing.T) {
 	// Empty rule fields render as a dash, not as a missing cell.
 	if !strings.Contains(html, "—") {
 		t.Fatal("empty rule fields were not rendered")
+	}
+}
+
+// The rules card refreshes only #mcp-content after a rule change, which would
+// replace every <details> and collapse a group the user had opened. The page
+// script has to remember and restore that state.
+func TestMCPSettingsKeepsOpenRuleGroups(t *testing.T) {
+	script, err := os.ReadFile("../../assets/js/settings-page.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(script)
+	for _, want := range []string{
+		"gofer:mcp-open-groups",
+		"data-mcp-rule-group",
+		"htmx:afterSwap",
+	} {
+		if !strings.Contains(source, want) {
+			t.Fatalf("settings-page.js does not restore open MCP rule groups (missing %q)", want)
+		}
 	}
 }
 
