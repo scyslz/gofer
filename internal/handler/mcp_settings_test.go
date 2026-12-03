@@ -94,6 +94,16 @@ func TestMCPSettingsRuleAndTokenFlows(t *testing.T) {
 		t.Fatalf("generated token does not work: %+v %v", principal, ok)
 	}
 
+	if !strings.Contains(body, "mcp-one-time-snippet") {
+		t.Fatal("copyable configuration snippet missing")
+	}
+	if !strings.Contains(body, "/mcp") || !strings.Contains(body, "Bearer "+plaintext) {
+		t.Fatalf("snippet does not carry the endpoint and token: %s", body)
+	}
+	if !strings.Contains(body, "Docs:") || !strings.Contains(body, "/mcp/docs") {
+		t.Fatal("snippet missing the docs link")
+	}
+
 	// A later render must never repeat the plaintext.
 	ctx := views.WithMCPSettingsData(context.Background(), h.mcpSettingsData(
 		httptest.NewRequest(http.MethodGet, "/settings/mcp", nil), "", ""))

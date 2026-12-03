@@ -54,9 +54,10 @@ func bearerToken(header string) string {
 // implemented with the standard library; the tool logic is the same business
 // layer used by the standalone extension.
 type Server struct {
-	service  *MCPService
-	verifier *tokenVerifier
-	tools    []map[string]any
+	service       *MCPService
+	verifier      *tokenVerifier
+	tools         []map[string]any
+	readOnlyTools []map[string]any
 }
 
 func NewServer(service *MCPService, security *SecurityConfig, dataDir string) *Server {
@@ -72,19 +73,23 @@ func NewServerWithStore(service *MCPService, security *SecurityConfig, store *Se
 		adminToken = security.AdminToken
 	}
 	s := &Server{
-		service:  service,
-		verifier: &tokenVerifier{store: store, adminToken: adminToken, readTokens: readTokensFor(dataDir)},
-		tools:    toolDefinitions(),
+		service:       service,
+		verifier:      &tokenVerifier{store: store, adminToken: adminToken, readTokens: readTokensFor(dataDir)},
+		tools:         toolDefinitions(false),
+		readOnlyTools: toolDefinitions(true),
 	}
 	return s
 }
 
 // toolDefinitions renders the JSON-RPC tool list from the single ToolSpecs
 // source, so the wire schema always matches the documented one.
-func toolDefinitions() []map[string]any {
+func toolDefinitions(readOnlyOnly bool) []map[string]any {
 	specs := ToolSpecs()
 	tools := make([]map[string]any, 0, len(specs))
 	for _, spec := range specs {
+		if readOnlyOnly && !spec.ReadOnly {
+			continue
+		}
 		properties := map[string]any{}
 		var required []string
 		for _, param := range spec.Parameters {
@@ -277,7 +282,11 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		writeRPC(w, request.ID, map[string]any{}, "")
 	case "tools/list":
-		writeRPC(w, request.ID, map[string]any{"tools": s.tools}, "")
+		tools := s.tools
+		if !principal.IsAdmin {
+			tools = s.readOnlyTools
+		}
+		writeRPC(w, request.ID, map[string]any{"tools": tools}, "")
 	case "tools/call":
 		arguments, _ := request.Params["arguments"].(map[string]any)
 		if arguments == nil {

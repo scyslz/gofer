@@ -42,6 +42,33 @@ func TestMCPSettingsTabRendersInSettingsPage(t *testing.T) {
 	}
 }
 
+func TestMCPSettingsTabCopiesFullConfig(t *testing.T) {
+	ctx := auth.ContextWithMode(context.Background(), auth.ModePersonal)
+	snippet := "Gofer MCP\nURL: http://<gofer-host>:<port>/mcp\nHeader: Authorization: Bearer gfm_example"
+	ctx = WithMCPSettingsData(ctx, MCPSettingsData{
+		Available: true, Enabled: true,
+		OneTimeToken: "gfm_example",
+		TokenSnippet: snippet,
+	})
+	var out bytes.Buffer
+	if err := SettingsPage(nil, models.SyncSettings{}, "mcp", nil, nil).Render(ctx, &out); err != nil {
+		t.Fatal(err)
+	}
+	html := out.String()
+	if !strings.Contains(html, `id="mcp-one-time-snippet"`) {
+		t.Fatal("snippet element missing")
+	}
+	if !strings.Contains(html, `data-target-id="mcp-one-time-snippet"`) {
+		t.Fatal("copy button does not target the snippet")
+	}
+	if !strings.Contains(html, "Authorization: Bearer gfm_example") {
+		t.Fatal("snippet content missing the header")
+	}
+	if !strings.Contains(html, "Copy config") {
+		t.Fatal("copy config label missing")
+	}
+}
+
 func TestMCPSidebarOnlyForAuthorizedPeople(t *testing.T) {
 	for _, testCase := range []struct {
 		mode auth.Mode

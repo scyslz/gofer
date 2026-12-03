@@ -84,8 +84,15 @@ func TestHTTPToolsListAndAdminGating(t *testing.T) {
 	url := server.URL + "/mcp"
 
 	status, body := postRPC(t, url, "read-secret", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-	if status != http.StatusOK || !strings.Contains(body, `"read_code"`) || !strings.Contains(body, `"remove_rule"`) {
-		t.Fatalf("tools/list = %d %s", status, body)
+	if status != http.StatusOK || !strings.Contains(body, `"read_code"`) || !strings.Contains(body, `"read_mail"`) || !strings.Contains(body, `"mark_read"`) {
+		t.Fatalf("read-only tools/list = %d %s", status, body)
+	}
+	if strings.Contains(body, `"add_rule"`) || strings.Contains(body, `"remove_rule"`) {
+		t.Fatalf("read-only tools/list exposed admin tools: %s", body)
+	}
+	_, body = postRPC(t, url, "admin-secret", map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+	if !strings.Contains(body, `"add_rule"`) || !strings.Contains(body, `"remove_rule"`) {
+		t.Fatalf("admin tools/list missing admin tools: %s", body)
 	}
 
 	call := map[string]any{

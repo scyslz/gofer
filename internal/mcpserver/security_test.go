@@ -45,6 +45,48 @@ func TestRuleFieldsAreAnded(t *testing.T) {
 	}
 }
 
+func TestRuleFieldCommaSeparatedValues(t *testing.T) {
+	fromMulti := writeConfig(t, `{"allow":[{"from":"a@x.com, *@y.com"}],"deny":[]}`)
+	if !fromMulti.Allows("b@y.com", "me@example.net", "anything") {
+		t.Fatal("second from value did not match")
+	}
+	if !fromMulti.Allows("a@x.com", "me@example.net", "anything") {
+		t.Fatal("first from value did not match")
+	}
+	if fromMulti.Allows("b@z.com", "me@example.net", "anything") {
+		t.Fatal("from value outside the list matched")
+	}
+
+	subjectMulti := writeConfig(t, `{"allow":[{"subject":"*code*, *验证码*"}],"deny":[]}`)
+	if !subjectMulti.Allows("alice@example.com", "me@example.net", "Your code") {
+		t.Fatal("first subject value did not match")
+	}
+	if !subjectMulti.Allows("alice@example.com", "me@example.net", "您的验证码 123456") {
+		t.Fatal("second subject value did not match")
+	}
+	if subjectMulti.Allows("alice@example.com", "me@example.net", "Weekly news") {
+		t.Fatal("subject outside the list matched")
+	}
+
+	combined := writeConfig(t, `{"allow":[{"from":"a@x.com, *@y.com","subject":"*code*, *验证码*"}],"deny":[]}`)
+	if !combined.Allows("b@y.com", "me@example.net", "您的验证码 123456") {
+		t.Fatal("both multi-value fields should match")
+	}
+	if combined.Allows("b@z.com", "me@example.net", "Your code") {
+		t.Fatal("from field should still be ANDed with subject")
+	}
+	if combined.Allows("b@y.com", "me@example.net", "Weekly news") {
+		t.Fatal("subject field should still be ANDed with from")
+	}
+}
+
+func TestRuleFieldWithoutPatternsIsUnlimited(t *testing.T) {
+	config := writeConfig(t, `{"allow":[{"from":" , ","subject":" , "}],"deny":[]}`)
+	if !config.Allows("anyone@example.com", "me@example.net", "whatever") {
+		t.Fatal("a field with only commas should be unlimited")
+	}
+}
+
 func TestDenyWinsOverAllow(t *testing.T) {
 	config := writeConfig(t, `{
 	  "allow": [{"from": "*@example.com"}],

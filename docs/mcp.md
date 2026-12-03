@@ -43,6 +43,18 @@ There are two kinds of token:
 | Read-only | `read_code`, `read_mail`, `mark_read`, `list_accounts` | Settings → MCP → Access tokens |
 | Administrator | the above, plus `add_rule`, `remove_rule` | Settings → MCP → Access tokens, or the `GOFER_MCP_ADMIN_TOKEN` environment variable |
 
+`tools/list` only advertises the tools a token may call: a read-only token sees
+`read_code`, `read_mail`, `mark_read` and `list_accounts`, while an
+administrator token sees those plus `add_rule` and `remove_rule`. Calling an
+admin tool with a read-only token still fails with
+`this operation requires an administrator token`. The public `/mcp/schema.json`
+always lists every tool as documentation.
+
+After a token is created, Settings → MCP shows a **Copy config** button that
+copies the whole client setup in one step: the endpoint URL, the
+`Authorization: Bearer <token>` header, the docs and schema links, and a short
+note about `read_code` and `mark_read`.
+
 Tokens are stored only as an HMAC-SHA256 hash. The plaintext is shown **once**,
 when the token is created, and is never written to the database or the logs.
 The `GOFER_MCP_ADMIN_TOKEN` environment variable always counts as an
@@ -172,9 +184,9 @@ the three fields must be non-empty. Requires an administrator token.
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `mode` | string | yes | `allow` or `deny` |
-| `from` | string | no | Sender address or pattern, e.g. `*@example.com`. |
-| `to` | string | no | Recipient address or pattern. |
-| `subject` | string | no | Subject pattern, e.g. `*code*`. |
+| `from` | string | no | Sender address or pattern, e.g. `*@example.com`; comma-separated values are ORed. |
+| `to` | string | no | Recipient address or pattern; comma-separated values are ORed. |
+| `subject` | string | no | Subject pattern, e.g. `*code*`; comma-separated values are ORed. |
 
 For compatibility, the old `dimension` + `value` pair is still accepted and is
 converted to a single-field rule; new calls should use `from`/`to`/`subject`.
@@ -210,6 +222,10 @@ Both `add_rule` and `remove_rule` return rule counts:
 
 - Every **non-empty** field in a rule must match (AND); an empty field is
   unlimited.
+- A field can hold several **comma-separated** values. Values inside one field
+  are ORed (any one matches); fields are still ANDed. For example
+  `{"from": "*@gmail.com, *@outlook.com", "subject": "*code*, *验证码*"}`
+  matches mail from either sender whose subject contains either phrase.
 - `deny` is evaluated **first**; a deny match always rejects, even when an
   allow rule also matches.
 - With **no allow rules**, everything is allowed (subject to `deny`).
