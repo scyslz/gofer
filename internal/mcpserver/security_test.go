@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -161,28 +160,79 @@ func TestInvalidRuleArgumentsAreRejected(t *testing.T) {
 	}
 }
 
-func TestDefaultConfigPresetSubjectsExcludeSensitiveWords(t *testing.T) {
-	var config struct {
-		Allow struct {
-			Subject []string `json:"subject"`
-		} `json:"allow"`
-		Deny struct {
-			Subject []string `json:"subject"`
-		} `json:"deny"`
-	}
-	if err := json.Unmarshal([]byte(DefaultConfigJSON), &config); err != nil {
-		t.Fatal(err)
-	}
-	if len(config.Allow.Subject) == 0 {
-		t.Fatal("default config should preset verification subject rules")
-	}
-	all := append(append([]string{}, config.Allow.Subject...), config.Deny.Subject...)
-	for _, rule := range all {
-		for _, sensitive := range []string{"password", "密码", "重置"} {
-			if strings.Contains(strings.ToLower(rule), sensitive) {
-				t.Fatalf("default config must not preset sensitive rule %q", rule)
-			}
+func TestDefaultConfigDenyRules(t *testing.T) {
+	config := writeConfig(t, DefaultConfigJSON)
+	allow, deny, _ := config.RulesSnapshot()
+	for _, want := range []string{"*@gmail.com", "*@outlook.com", "*@hotmail.com", "*@live.com", "*@icloud.com"} {
+		if !contains(deny.From, want) {
+			t.Fatalf("default deny.from missing %q: %v", want, deny.From)
 		}
+	}
+	for _, want := range []string{
+		"*重置密码*", "*密码重置*", "*reset password*", "*password reset*", "*change password*", "*更改密码*",
+		"*登录*", "*login*", "*sign in*", "*sign-in*", "*证券*", "*券商*", "*securities*",
+	} {
+		if !contains(deny.Subject, want) {
+			t.Fatalf("default deny.subject missing %q: %v", want, deny.Subject)
+		}
+	}
+	for _, want := range []string{"*code*", "*verification*", "*登录码*"} {
+		if !contains(allow.Subject, want) {
+			t.Fatalf("default allow.subject missing %q: %v", want, allow.Subject)
+		}
+	}
+}
+
+func TestDefaultDenyRulesBlockSensitiveMail(t *testing.T) {
+	config := writeConfig(t, DefaultConfigJSON)
+	for _, testCase := range []struct {
+		name    string
+		from    string
+		subject string
+		allowed bool
+	}{
+		{"gmail sender", "someone@gmail.com", "Your verification code", false},
+		{"outlook sender", "alerts@outlook.com", "Your code is 123456", false},
+		{"hotmail sender", "noreply@hotmail.com", "Your sign-in code", false},
+		{"live sender", "notice@live.com", "Your verification code", false},
+		{"icloud sender", "noreply@icloud.com", "Your verification code", false},
+		{"password reset", "noreply@example.test", "重置密码验证码 123456", false},
+		{"reset password", "noreply@example.test", "Reset password code 123456", false},
+		{"change password", "noreply@example.test", "Change password verification", false},
+		{"login", "noreply@example.test", "登录验证码 123456", false},
+		{"sign in", "noreply@example.test", "Sign-in verification code", false},
+		{"securities", "noreply@example.test", "证券开户验证码 123456", false},
+		{"normal verification", "noreply@example.test", "Your verification code is 123456", true},
+	} {
+		if got := config.Allows(testCase.from, "me@example.net", testCase.subject); got != testCase.allowed {
+			t.Errorf("%s: Allows(%q, %q) = %v, want %v", testCase.name, testCase.from, testCase.subject, got, testCase.allowed)
+		}
+	}
+}
+
+func TestStarMatchesEveryDimension(t *testing.T) {
+	for _, pattern := range []string{"*", "*@*"} {
+		if !matchAddress("someone@example.com", pattern) {
+			t.Errorf("matchAddress(%q) should match any address", pattern)
+		}
+	}
+	if !matchSubject("Anything", "*") {
+		t.Fatal("matchSubject '*' should match any subject")
+	}
+	if !matchSubject("", "*") {
+		t.Fatal("matchSubject '*' should match an empty subject too")
+	}
+
+	// allow "*" in every dimension, with no deny, lets everything through.
+	open := writeConfig(t, `{"allow":{"from":["*"],"to":["*"],"subject":["*"]},"deny":{"from":[],"to":[],"subject":[]}}`)
+	if !open.Allows("anyone@example.com", "me@example.net", "whatever") {
+		t.Fatal("allow '*' in every dimension should match everything")
+	}
+
+	// deny "*" blocks every message; deny wins over allow.
+	blocked := writeConfig(t, `{"allow":{"from":["*"],"to":["*"],"subject":["*"]},"deny":{"from":["*"],"to":[],"subject":[]}}`)
+	if blocked.Allows("anyone@example.com", "me@example.net", "Your verification code") {
+		t.Fatal("deny '*' should block every message")
 	}
 }
 

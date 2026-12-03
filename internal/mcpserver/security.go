@@ -28,16 +28,24 @@ type SecurityConfig struct {
 	path           string
 }
 
-// DefaultConfig is created on first start with common verification subjects.
-// It deliberately contains no reset-password / 重置密码 rule: sensitive-word
-// classification is left to the AI, not to this server.
+// DefaultConfig is created on the first start only; existing configurations are
+// never merged with it, so a deny rule an administrator deletes stays deleted.
+// It presets common verification subjects for allow, and a deny set for
+// sensitive or account mail: Gmail/Outlook/Hotmail/Live/iCloud senders, and
+// password-reset, login and securities subjects. Deny wins over allow, so the
+// default "*登录*" deny intentionally overrides the "*登录码*" allow rule. An
+// administrator can delete a deny rule in the settings UI to let that mail
+// through.
 const DefaultConfigJSON = `{
   "allow": {
     "from": [],
     "to": [],
     "subject": ["*code*", "*otp*", "*pin*", "*verification*", "*验证码*", "*校验码*", "*一次性*", "*登录码*", "*动态码*"]
   },
-  "deny": {"from": [], "to": [], "subject": []},
+  "deny": {
+    "from": ["*@gmail.com", "*@outlook.com", "*@hotmail.com", "*@live.com", "*@icloud.com"],
+    "subject": ["*重置密码*", "*密码重置*", "*reset password*", "*password reset*", "*change password*", "*更改密码*", "*登录*", "*login*", "*sign in*", "*sign-in*", "*证券*", "*券商*", "*securities*"]
+  },
   "search_keywords": ["code", "otp", "pin", "verification", "验证码", "校验码", "一次性", "登录码", "动态码"]
 }
 `
@@ -122,8 +130,13 @@ func domainOf(address string) string {
 }
 
 func matchAddress(value, pattern string) bool {
-	address := addressOf(value)
 	rule := strings.ToLower(strings.TrimSpace(pattern))
+	// A bare "*" or "*@*" matches any address; kept explicit so from and to
+	// behave the same as subject.
+	if rule == "*" || rule == "*@*" {
+		return true
+	}
+	address := addressOf(value)
 	if address == "" || rule == "" {
 		return false
 	}
@@ -139,9 +152,16 @@ func matchAddress(value, pattern string) bool {
 }
 
 func matchSubject(value, pattern string) bool {
-	subject := strings.ToLower(strings.TrimSpace(value))
 	rule := strings.ToLower(strings.TrimSpace(pattern))
-	if subject == "" || rule == "" {
+	if rule == "" {
+		return false
+	}
+	// A bare "*" (or "***") matches every subject, matching from and to.
+	if strings.Trim(rule, "*") == "" {
+		return true
+	}
+	subject := strings.ToLower(strings.TrimSpace(value))
+	if subject == "" {
 		return false
 	}
 	if strings.Contains(rule, "*") {

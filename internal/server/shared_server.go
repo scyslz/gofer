@@ -243,6 +243,10 @@ func RunShared(rootCtx context.Context) error {
 	// above (MCP clients authenticate with a Bearer token and send no browser
 	// headers), but stays inside the client network allowlist below.
 	outer := http.NewServeMux()
+	// Public documentation and schema need no token or session; they stay
+	// inside ClientNetworkMiddleware below, like /mcp.
+	outer.Handle("/mcp/docs", mcpserver.DocsHandler())
+	outer.Handle("/mcp/schema.json", mcpserver.SchemaHandler())
 	outer.Handle("/mcp", mcpServer.Handler())
 	outer.Handle("/", appHandler)
 

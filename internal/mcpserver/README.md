@@ -47,7 +47,9 @@ Content-Type: application/json
 
 支持 `initialize`、`tools/list`、`tools/call`、`ping`、`notifications/initialized`。`GET /mcp` 返回 405（不使用 SSE 监听通道），`DELETE /mcp` 返回 204。
 
-完整的人类可读 API 参考见 [`docs/mcp.md`](../../docs/mcp.md)。
+公开的免登录说明端点（仍在 `ClientNetworkMiddleware` 内，无需 token，可直接丢给 LLM）：`GET /mcp/docs` 返回本文档的 Markdown，`GET /mcp/schema.json` 返回由 `ToolSpecs()` 生成的工具 schema JSON。
+
+完整的人类可读 API 参考见 [`docs/mcp.md`](../../docs/mcp.md)（`/mcp/docs` 返回同一份内容）。
 
 ## 配置与 token
 
@@ -67,13 +69,16 @@ token 只以 HMAC-SHA256（Gofer 的 `secret.key`）哈希保存，明文只在 
 ```json
 {
   "allow": {"from": [], "to": [], "subject": ["*code*", "*验证码*"]},
-  "deny":  {"from": [], "to": [], "subject": []},
+  "deny":  {
+    "from": ["*@gmail.com", "*@outlook.com", "*@hotmail.com", "*@live.com", "*@icloud.com"],
+    "subject": ["*重置密码*", "*reset password*", "*登录*", "*login*", "*证券*", "*securities*"]
+  },
   "search_keywords": ["code", "otp", "pin", "verification", "验证码", "校验码", "一次性", "登录码", "动态码"],
   "admin_token": "可选"
 }
 ```
 
-规则语义与之前一致：三维 AND、deny 优先、allow 收窄、空 allow 不限制；`from`/`to` 支持精确、`*@域名`、域名后缀（不区分大小写）；`subject` 支持精确与 `*关键词*`（不区分大小写）；不支持正则。默认预置常用验证码 subject 规则，**不含** `reset password` / `重置密码`，代码内不做敏感词分类。管理员可通过 `add_rule` / `remove_rule` 管理全部 6 种组合，配置原子写（temp + rename，0600）。
+规则语义与之前一致：三维 AND、deny 优先、allow 收窄、空 allow 不限制；`from`/`to` 支持精确、`*@域名`、域名后缀（不区分大小写）；`subject` 支持精确与 `*关键词*`（不区分大小写）；不支持正则；`*`（`from`/`to` 也可写 `*@*`）表示匹配所有——放 deny 即全拦、放 allow 即全放行（仍受 deny 约束）。默认配置预置常用验证码 allow subject 规则，并内置一组 deny：Gmail/Outlook/Hotmail/Live/iCloud 发件人，以及密码重置、登录、证券类主题（deny 优先，`*登录*` 会覆盖 allow 的 `*登录码*`，这是有意为之）。管理员可在 UI 删除对应 deny 规则放行，已删除的规则不会在重启后自动加回。完整默认列表见 [`docs/mcp.md`](../../docs/mcp.md)。
 
 只读 token 可以调用 `read_code` / `list_accounts`；`add_rule` / `remove_rule` 需要管理员 token（`GOFER_MCP_ADMIN_TOKEN` 或 `mcp.json` 的 `admin_token`）。token 常量时间比较，只保留 SHA-256 前缀用于 5 秒节流，绝不回显或写日志。
 

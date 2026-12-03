@@ -15,6 +15,19 @@ POST http://<GOFER_ADDR>/mcp
 If Gofer is running at `http://127.0.0.1:18090`, the MCP endpoint is
 `http://127.0.0.1:18090/mcp`.
 
+### Public documentation (no sign-in)
+
+Two endpoints describe the API and need **no token and no sign-in**:
+
+- `GET /mcp/docs` returns this document as Markdown
+  (`Content-Type: text/markdown; charset=utf-8`).
+- `GET /mcp/schema.json` returns the tool schema as JSON:
+  `{"endpoint": "/mcp", "auth": "Authorization: Bearer <token>", "tools": [...]}`,
+  generated from the same definitions as `tools/list`.
+
+Hand these links to an LLM so it can learn the endpoint without you pasting the
+whole API. They still sit behind Gofer's client-network allowlist, like `/mcp`.
+
 ## Authentication
 
 Every request must carry a bearer token:
@@ -126,10 +139,30 @@ list and a `deny` list.
 - `subject` matches case-insensitively against the subject:
   - an exact subject, or
   - a `*keyword*` pattern that matches part of the subject.
+- A bare `*` (or `*@*` for `from`/`to`) matches **everything**: put it in
+  `deny` to block all mail, or in `allow` to let all mail through (subject to
+  `deny`, which still wins).
 - Rules are **not** regular expressions.
 
-The default configuration ships with common verification-subject allow rules
-(`*code*`, `*otp*`, `*pin*`, `*verification*`, and their Chinese equivalents).
+### Default rules
+
+A fresh configuration ships with:
+
+- **Allow subjects** for common verification mail: `*code*`, `*otp*`, `*pin*`,
+  `*verification*`, `*验证码*`, `*校验码*`, `*一次性*`, `*登录码*`, `*动态码*`.
+- **Deny senders** for account-heavy providers: `*@gmail.com`, `*@outlook.com`,
+  `*@hotmail.com`, `*@live.com`, `*@icloud.com`.
+- **Deny subjects** for sensitive or account mail:
+  - password resets: `*重置密码*`, `*密码重置*`, `*reset password*`,
+    `*password reset*`, `*change password*`, `*更改密码*`;
+  - logins: `*登录*`, `*login*`, `*sign in*`, `*sign-in*`;
+  - securities: `*证券*`, `*券商*`, `*securities*`.
+
+Because `deny` is evaluated first, the default `*登录*` deny deliberately
+overrides the `*登录码*` allow rule, so login mail is blocked out of the box. A
+message that matches any deny rule is skipped. To let such mail through,
+**delete the matching deny rule in Settings → MCP**; deleted rules are not
+re-added on restart.
 
 ## Examples
 

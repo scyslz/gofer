@@ -84,6 +84,10 @@ templ mcpApiCard(data MCPSettingsData) {
 				@mcpApiTool(tool)
 			}
 		</div>
+		<div class="border-t border-border/60 pt-4 flex flex-wrap gap-4 text-xs">
+			<a href="/mcp/docs" target="_blank" rel="noopener" class="font-medium text-primary hover:underline">{ i18n.T(ctx, "settings.mcp.api.documentation") }</a>
+			<a href="/mcp/schema.json" target="_blank" rel="noopener" class="font-medium text-primary hover:underline">{ i18n.T(ctx, "settings.mcp.api.schema") }</a>
+		</div>
 	</div>
 }
 

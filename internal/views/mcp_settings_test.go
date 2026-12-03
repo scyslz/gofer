@@ -25,7 +25,7 @@ func TestMCPSettingsTabRendersInSettingsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := out.String()
-	for _, want := range []string{"mcp-content", "*code*", "noreply@example.test", "gfm_ab12cd34…"} {
+	for _, want := range []string{"mcp-content", "*code*", "noreply@example.test", "gfm_ab12cd34…", "/mcp/docs", "/mcp/schema.json"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("settings page missing %q", want)
 		}
