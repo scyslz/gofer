@@ -23,10 +23,12 @@ type fakeAdapter struct {
 	syncCalls  int
 	marked     []string
 	markErrors map[string]error
+	readIDs    map[string]bool
 }
 
 func newFakeAdapter() *fakeAdapter {
 	return &fakeAdapter{
+		readIDs: map[string]bool{},
 		messages: map[string][]mcpadapter.Message{
 			"code": {
 				{ID: "m1", AccountID: "acc_test", From: "alice@example.test", To: "me@example.test", Subject: "Your verification code", ReceivedAt: "2026-11-27T08:26:00+08:00"},
@@ -52,12 +54,16 @@ func (f *fakeAdapter) SearchUnread(_ context.Context, query mcpadapter.SearchQue
 	defer f.mu.Unlock()
 	var result []mcpadapter.Message
 	if query.Text == "" {
-		// Empty text lists the whole unread mailbox, like the real adapter.
+		// Empty text lists the whole mailbox, like the real adapter. Unread is
+		// the default; IncludeRead also returns messages already marked read.
 		var ids []string
 		byID := map[string]mcpadapter.Message{}
 		for _, messages := range f.messages {
 			for _, message := range messages {
 				if query.AccountID != "" && message.AccountID != query.AccountID {
+					continue
+				}
+				if !query.IncludeRead && f.readIDs[message.ID] {
 					continue
 				}
 				if _, ok := byID[message.ID]; ok {
@@ -122,6 +128,10 @@ func (f *fakeAdapter) MarkRead(_ context.Context, id string) error {
 		return err
 	}
 	f.marked = append(f.marked, id)
+	if f.readIDs == nil {
+		f.readIDs = map[string]bool{}
+	}
+	f.readIDs[id] = true
 	return nil
 }
 
@@ -157,7 +167,7 @@ const openTestConfig = `{
 func TestReadCodeFullFlowDoesNotMarkRead(t *testing.T) {
 	fake := newFakeAdapter()
 	service := NewService(writeConfig(t, strictTestConfig), fake)
-	result, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0)
+	result, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +197,7 @@ func TestReadCodeSyncTimeoutDegradesToStale(t *testing.T) {
 	fake := newFakeAdapter()
 	fake.syncResult = mcpadapter.SyncResult{Stale: true}
 	service := NewService(writeConfig(t, strictTestConfig), fake)
-	result, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0)
+	result, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +213,7 @@ func TestSyncErrorAlsoDegradesToStale(t *testing.T) {
 	fake := newFakeAdapter()
 	fake.syncErr = errors.New("sync unavailable")
 	service := NewService(writeConfig(t, strictTestConfig), fake)
-	result, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0)
+	result, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +227,7 @@ func TestSyncIsThrottledPerToken(t *testing.T) {
 	service := NewService(writeConfig(t, strictTestConfig), fake)
 	principal := Principal{TokenID: "reader-1"}
 	for i := 0; i < 2; i++ {
-		if _, err := service.ReadCode(context.Background(), principal, 20, "", "", "", "", 0); err != nil {
+		if _, err := service.ReadCode(context.Background(), principal, 20, "", "", "", "", 0, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -226,16 +236,78 @@ func TestSyncIsThrottledPerToken(t *testing.T) {
 	}
 }
 
+func TestIncludeReadReturnsAlreadyReadMail(t *testing.T) {
+	fake := newFakeAdapter()
+	// Mark m1 read through the tool, so the fake remembers it like Gofer does.
+	service := NewService(writeConfig(t, openTestConfig), fake)
+	if _, err := service.MarkRead(context.Background(), Principal{TokenID: "reader-1"}, []string{"m1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default stays unread-only, so the read message is gone.
+	unread, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range unread.Items {
+		if item.MessageID == "m1" {
+			t.Fatalf("read mail leaked into the unread-only listing: %#v", unread.Items)
+		}
+	}
+
+	// include_read brings it back.
+	withRead, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range withRead.Items {
+		if item.MessageID == "m1" && strings.Contains(item.Body, "123456") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("include_read did not return the read message: %#v", withRead.Items)
+	}
+}
+
+func TestIncludeReadStillHonoursRules(t *testing.T) {
+	fake := newFakeAdapter()
+	service := NewService(writeConfig(t, strictTestConfig), fake)
+	if _, err := service.MarkRead(context.Background(), Principal{TokenID: "reader-1"}, []string{"m1"}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range result.Items {
+		// m2 is denied by the allow rule's sender, m3 by the deny rule.
+		if item.MessageID == "m2" || item.MessageID == "m3" {
+			t.Fatalf("include_read bypassed the rules: %#v", result.Items)
+		}
+	}
+	found := false
+	for _, item := range result.Items {
+		if item.MessageID == "m1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("allowed read mail missing: %#v", result.Items)
+	}
+}
+
 func TestServiceAndSubjectNarrowing(t *testing.T) {
 	newService := func() *MCPService { return NewService(writeConfig(t, openTestConfig), newFakeAdapter()) }
-	byService, err := newService().ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "verify", "", "", 0)
+	byService, err := newService().ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "verify", "", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(byService.Items) != 1 || byService.Items[0].MessageID != "m1" {
 		t.Fatalf("service narrowing = %#v", byService.Items)
 	}
-	bySubject, err := newService().ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "Newsletter", "", 0)
+	bySubject, err := newService().ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "Newsletter", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +318,7 @@ func TestServiceAndSubjectNarrowing(t *testing.T) {
 
 func TestAccountFilterAndListAccounts(t *testing.T) {
 	service := NewService(writeConfig(t, strictTestConfig), newFakeAdapter())
-	filtered, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "other-account", "", "", "", 0)
+	filtered, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "other-account", "", "", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +333,7 @@ func TestAccountFilterAndListAccounts(t *testing.T) {
 
 func TestReadCodeSinceAndMaxAgeFilter(t *testing.T) {
 	service := NewService(writeConfig(t, openTestConfig), newFakeAdapter())
-	bySince, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "2026-11-27T08:23:30+08:00", 0)
+	bySince, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "2026-11-27T08:23:30+08:00", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +349,7 @@ func TestReadCodeSinceAndMaxAgeFilter(t *testing.T) {
 	}
 	fake.bodies["recent"] = `<p>code 111111</p>`
 	fake.bodies["old"] = `<p>code 222222</p>`
-	byAge, err := NewService(writeConfig(t, openTestConfig), fake).ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 10)
+	byAge, err := NewService(writeConfig(t, openTestConfig), fake).ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 10, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +357,7 @@ func TestReadCodeSinceAndMaxAgeFilter(t *testing.T) {
 		t.Fatalf("max_age filter = %#v, want [recent]", byAge.Items)
 	}
 
-	if _, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "not-a-time", 0); err == nil {
+	if _, err := service.ReadCode(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "not-a-time", 0, false); err == nil {
 		t.Fatal("invalid since must be rejected")
 	}
 }
@@ -293,7 +365,7 @@ func TestReadCodeSinceAndMaxAgeFilter(t *testing.T) {
 func TestReadMailReturnsBodiesAndNeverMarksRead(t *testing.T) {
 	fake := newFakeAdapter()
 	service := NewService(writeConfig(t, strictTestConfig), fake)
-	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0)
+	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +401,7 @@ func TestReadMailReturnsBodiesAndNeverMarksRead(t *testing.T) {
 
 func TestReadMailReturnsMailWithoutCode(t *testing.T) {
 	service := NewService(writeConfig(t, openTestConfig), newFakeAdapter())
-	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0)
+	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +420,7 @@ func TestReadMailURLCannotUseUnsafeScheme(t *testing.T) {
 	fake := newFakeAdapter()
 	fake.bodies["m1"] = `<p>Open <a href="javascript:alert(1)">this</a> or https://safe.example.test/x</p>`
 	service := NewService(writeConfig(t, openTestConfig), fake)
-	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "Your verification code", "", 0)
+	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "Your verification code", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}

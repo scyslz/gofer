@@ -7,7 +7,7 @@ import "fmt"
 // page's API reference, so the two cannot drift apart.
 type ToolParam struct {
 	Name        string
-	Type        string // "number", "string" or "array"
+	Type        string // "number", "string", "boolean" or "array"
 	Items       string // element type for arrays (for example "string")
 	Required    bool
 	Default     any // nil means no default
@@ -52,6 +52,7 @@ func ToolSpecs() []ToolSpec {
 				{Name: "subject_contains", Type: "string", Description: "Narrow to a substring of the subject."},
 				{Name: "since", Type: "string", Description: "Only messages received at or after this RFC3339 time, e.g. 2026-11-27T08:00:00+08:00."},
 				{Name: "max_age_minutes", Type: "number", Description: "Only messages from the last N minutes; 0 or omitted disables the filter."},
+				{Name: "include_read", Type: "boolean", Default: false, Description: "Also return messages that are already read. Default false, unread only."},
 			},
 		},
 		{
@@ -65,6 +66,7 @@ func ToolSpecs() []ToolSpec {
 				{Name: "subject_contains", Type: "string", Description: "Narrow to a substring of the subject."},
 				{Name: "since", Type: "string", Description: "Only messages received at or after this RFC3339 time, e.g. 2026-11-27T08:00:00+08:00."},
 				{Name: "max_age_minutes", Type: "number", Description: "Only messages from the last N minutes; 0 or omitted disables the filter."},
+				{Name: "include_read", Type: "boolean", Default: false, Description: "Also return messages that are already read. Default false, unread only."},
 			},
 		},
 		{
