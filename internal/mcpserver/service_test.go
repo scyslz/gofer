@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +57,24 @@ func (f *fakeAdapter) SearchUnread(_ context.Context, query mcpadapter.SearchQue
 		result = append(result, message)
 	}
 	return result, nil
+}
+
+func (f *fakeAdapter) GetMeta(_ context.Context, id string) (mcpadapter.MessageMeta, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, messages := range f.messages {
+		for _, message := range messages {
+			if message.ID != id {
+				continue
+			}
+			return mcpadapter.MessageMeta{
+				ID: message.ID, AccountID: message.AccountID, From: message.From,
+				To: message.To, Subject: message.Subject,
+				ReceivedAt: message.ReceivedAt, ReceivedTime: message.ReceivedTime,
+			}, nil
+		}
+	}
+	return mcpadapter.MessageMeta{}, fmt.Errorf("message %q not found", id)
 }
 
 func (f *fakeAdapter) GetBody(_ context.Context, id string) (string, error) {
@@ -320,22 +339,66 @@ func TestReadMailURLCannotUseUnsafeScheme(t *testing.T) {
 	}
 }
 
-func TestMarkReadReportsSuccessAndFailure(t *testing.T) {
+func TestMarkReadMarksAllowedMessage(t *testing.T) {
 	fake := newFakeAdapter()
-	fake.markErrors = map[string]error{"bad": errors.New("boom")}
 	service := NewService(writeConfig(t, openTestConfig), fake)
-	result, err := service.MarkRead(context.Background(), Principal{TokenID: "reader-1"}, []string{"m1", "bad"})
+	result, err := service.MarkRead(context.Background(), Principal{TokenID: "reader-1"}, []string{"m1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Marked) != 1 || result.Marked[0] != "m1" {
-		t.Fatalf("marked = %#v", result.Marked)
+	if len(result.Marked) != 1 || result.Marked[0] != "m1" || len(result.Failed) != 0 {
+		t.Fatalf("result = %+v", result)
 	}
-	if len(result.Failed) != 1 || result.Failed[0].ID != "bad" || result.Failed[0].Error != "boom" {
+	_, marked := fake.snapshot()
+	if len(marked) != 1 || marked[0] != "m1" {
+		t.Fatalf("adapter marked = %#v, want [m1]", marked)
+	}
+}
+
+func TestMarkReadRejectsDeniedAndMissingMessages(t *testing.T) {
+	fake := newFakeAdapter()
+	service := NewService(writeConfig(t, strictTestConfig), fake)
+	result, err := service.MarkRead(context.Background(), Principal{TokenID: "reader-1"}, []string{"m3", "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Marked) != 0 {
+		t.Fatalf("denied/missing ids were marked: %#v", result.Marked)
+	}
+	if len(result.Failed) != 2 {
 		t.Fatalf("failed = %#v", result.Failed)
+	}
+	failed := map[string]string{}
+	for _, failure := range result.Failed {
+		failed[failure.ID] = failure.Error
+	}
+	if failed["m3"] != "not allowed by MCP security rules" {
+		t.Fatalf("m3 failure = %q", failed["m3"])
+	}
+	if !strings.Contains(failed["missing"], "not found") {
+		t.Fatalf("missing failure = %q", failed["missing"])
+	}
+	if _, marked := fake.snapshot(); len(marked) != 0 {
+		t.Fatalf("MarkRead must not be called for rejected ids; marked = %#v", marked)
 	}
 	if _, err := service.MarkRead(context.Background(), Principal{TokenID: "reader-1"}, nil); err == nil {
 		t.Fatal("empty message_ids must be rejected")
+	}
+}
+
+func TestMarkReadReportsAdapterFailure(t *testing.T) {
+	fake := newFakeAdapter()
+	fake.markErrors = map[string]error{"m1": errors.New("boom")}
+	service := NewService(writeConfig(t, openTestConfig), fake)
+	result, err := service.MarkRead(context.Background(), Principal{TokenID: "reader-1"}, []string{"m1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Marked) != 0 {
+		t.Fatalf("marked = %#v", result.Marked)
+	}
+	if len(result.Failed) != 1 || result.Failed[0].ID != "m1" || result.Failed[0].Error != "boom" {
+		t.Fatalf("failed = %#v", result.Failed)
 	}
 }
 

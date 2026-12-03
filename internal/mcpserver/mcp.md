@@ -140,7 +140,9 @@ Result:
 Mark messages read **after** a code or link has actually been used. The server
 cannot verify whether a login succeeded, so the calling AI decides when to call
 this tool. Requires only a read-only token, and marking an already-read message
-is a no-op.
+is a no-op. `mark_read` only affects messages that pass the same security rules
+as reads; ids blocked by a deny rule (or not otherwise allowed) are returned in
+`failed` and are not marked.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |

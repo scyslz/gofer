@@ -17,6 +17,18 @@ type Message struct {
 	ReceivedTime time.Time
 }
 
+// MessageMeta is the small projection mark_read needs to apply the MCP
+// security rules without loading a body.
+type MessageMeta struct {
+	ID           string
+	AccountID    string
+	From         string
+	To           string
+	Subject      string
+	ReceivedAt   string
+	ReceivedTime time.Time
+}
+
 // Account is an account id and its address when Gofer knows it.
 type Account struct {
 	ID    string

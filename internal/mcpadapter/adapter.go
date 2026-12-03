@@ -86,6 +86,38 @@ func (a *Adapter) SearchUnread(ctx context.Context, query SearchQuery) ([]Messag
 	return messages, nil
 }
 
+// GetMeta reads one message's routing metadata for the MCP user. It reuses the
+// same storage lookup as the reader, so ownership and visibility match.
+func (a *Adapter) GetMeta(ctx context.Context, id string) (MessageMeta, error) {
+	email, err := a.db.GetEmailByIDForUser(ctx, id, a.userID)
+	if err != nil {
+		return MessageMeta{}, err
+	}
+	if email == nil {
+		return MessageMeta{}, fmt.Errorf("message %q not found", id)
+	}
+	from := email.From.Email
+	if from == "" {
+		from = email.From.Name
+	}
+	to := ""
+	if len(email.To) > 0 {
+		to = email.To[0].Email
+	}
+	receivedAt := email.DateFull
+	if receivedAt == "" {
+		receivedAt = email.DateWithTime
+	}
+	if receivedAt == "" {
+		receivedAt = email.Date
+	}
+	return MessageMeta{
+		ID: email.ID, AccountID: email.AccountID, From: from, To: to,
+		Subject: email.Subject, ReceivedAt: receivedAt,
+		ReceivedTime: email.ReceivedTime,
+	}, nil
+}
+
 // GetBody reads the stored body of one message owned by the MCP user.
 func (a *Adapter) GetBody(ctx context.Context, id string) (string, error) {
 	body, err := a.db.GetEmailBodyForUser(ctx, id, a.userID)

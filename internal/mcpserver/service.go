@@ -17,6 +17,7 @@ const syncThrottle = 5 * time.Second
 // in internal/mcpadapter; tests substitute a small fake.
 type Adapter interface {
 	SearchUnread(ctx context.Context, query mcpadapter.SearchQuery) ([]mcpadapter.Message, error)
+	GetMeta(ctx context.Context, id string) (mcpadapter.MessageMeta, error)
 	GetBody(ctx context.Context, id string) (string, error)
 	MarkRead(ctx context.Context, id string) error
 	ListAccounts(ctx context.Context) ([]mcpadapter.Account, error)
@@ -326,8 +327,9 @@ func truncateRunes(text string, limit int) string {
 	return string(runes[:limit])
 }
 
-// MarkRead marks the given messages read. It is deliberately a separate call:
-// the server cannot know whether a code or link was used successfully, so the
+// MarkRead marks the given messages read, but only when their metadata passes
+// the same security rules as reads. It is deliberately a separate call: the
+// server cannot know whether a code or link was used successfully, so the
 // caller decides after success. Marking an already-read message is a no-op.
 func (s *MCPService) MarkRead(ctx context.Context, _ Principal, ids []string) (markReadResult, error) {
 	if len(ids) == 0 {
@@ -344,6 +346,15 @@ func (s *MCPService) MarkRead(ctx context.Context, _ Principal, ids []string) (m
 			continue
 		}
 		seen[id] = true
+		meta, err := s.adapter.GetMeta(ctx, id)
+		if err != nil {
+			result.Failed = append(result.Failed, markReadFailure{ID: id, Error: err.Error()})
+			continue
+		}
+		if !s.security.Allows(meta.From, meta.To, meta.Subject) {
+			result.Failed = append(result.Failed, markReadFailure{ID: id, Error: "not allowed by MCP security rules"})
+			continue
+		}
 		if err := s.adapter.MarkRead(ctx, id); err != nil {
 			result.Failed = append(result.Failed, markReadFailure{ID: id, Error: err.Error()})
 			continue
