@@ -245,6 +245,19 @@ Both `add_rule` and `remove_rule` return rule counts:
 - The legacy dimension-map config (`{"from": [...], "to": [...],
   "subject": [...]}`) is read and migrated automatically to one-field rules.
 
+### Rules decide which messages are visible
+
+`read_code` and `read_mail` walk your unread mail newest first and return the
+messages the rules allow. There is no separate keyword list choosing candidates,
+so adding an allow rule such as `{"subject": "***"}` really does expose every
+subject that `deny` does not reject. `deny` still wins, so with the default deny
+set Gmail senders and the securities/login subjects stay hidden until you delete
+those deny rules. `limit` counts returned (allowed) messages, not raw scanned
+ones.
+
+The legacy `search_keywords` setting is still accepted and stored, but it no
+longer controls what the tools look for.
+
 ### Default rules
 
 A fresh configuration ships with these one-field rules:

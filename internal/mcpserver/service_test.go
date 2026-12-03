@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -50,6 +51,37 @@ func (f *fakeAdapter) SearchUnread(_ context.Context, query mcpadapter.SearchQue
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var result []mcpadapter.Message
+	if query.Text == "" {
+		// Empty text lists the whole unread mailbox, like the real adapter.
+		var ids []string
+		byID := map[string]mcpadapter.Message{}
+		for _, messages := range f.messages {
+			for _, message := range messages {
+				if query.AccountID != "" && message.AccountID != query.AccountID {
+					continue
+				}
+				if _, ok := byID[message.ID]; ok {
+					continue
+				}
+				byID[message.ID] = message
+				ids = append(ids, message.ID)
+			}
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			result = append(result, byID[id])
+		}
+		if offset := query.Offset; offset > 0 {
+			if offset >= len(result) {
+				return nil, nil
+			}
+			result = result[offset:]
+		}
+		if limit := query.Limit; limit > 0 && len(result) > limit {
+			result = result[:limit]
+		}
+		return result, nil
+	}
 	for _, message := range f.messages[query.Text] {
 		if query.AccountID != "" && message.AccountID != query.AccountID {
 			continue
@@ -191,6 +223,112 @@ func TestSyncIsThrottledPerToken(t *testing.T) {
 	}
 	if syncs, _ := fake.snapshot(); syncs != 1 {
 		t.Fatalf("syncs = %d, want 1 (5s throttle)", syncs)
+	}
+}
+
+func TestCatchAllAllowReadsMailWithoutVerificationKeywords(t *testing.T) {
+	// "***" lets every subject through, so mail without "code" in it must be
+	// visible. The default keyword list would have hidden these.
+	fake := newFakeAdapter()
+	fake.messages["plain"] = []mcpadapter.Message{
+		{ID: "p1", AccountID: "acc_test", From: "shop@store.test", To: "me@example.test", Subject: "Weekend sale", ReceivedAt: "2026-12-03T10:00:00+08:00"},
+		{ID: "p2", AccountID: "acc_test", From: "bank@bank.test", To: "me@example.test", Subject: "Monthly statement", ReceivedAt: "2026-12-03T09:00:00+08:00"},
+	}
+	fake.bodies["p1"] = `<p>Up to 50% off everything this weekend.</p>`
+	fake.bodies["p2"] = `<p>Your November statement is ready.</p>`
+
+	service := NewService(writeConfig(t, `{
+	  "allow": [{"subject": "***"}],
+	  "deny": [],
+	  "search_keywords": ["code"]
+	}`), fake)
+
+	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, item := range result.Items {
+		got[item.MessageID] = true
+	}
+	if !got["p1"] || !got["p2"] {
+		t.Fatalf("read_mail skipped allowed mail: %#v", result.Items)
+	}
+}
+
+func TestAllowRuleStillLimitsWhenNotCatchAll(t *testing.T) {
+	fake := newFakeAdapter()
+	fake.messages["plain"] = []mcpadapter.Message{
+		{ID: "s1", AccountID: "acc_test", From: "shop@store.test", To: "me@example.test", Subject: "Weekend sale", ReceivedAt: "2026-12-03T10:00:00+08:00"},
+	}
+	fake.bodies["s1"] = `<p>Up to 50% off.</p>`
+
+	// Only verification subjects are allowed, so unrelated mail stays hidden.
+	service := NewService(writeConfig(t, strictTestConfig), fake)
+	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range result.Items {
+		if item.MessageID == "s1" {
+			t.Fatalf("mail outside the allow rules leaked: %#v", result.Items)
+		}
+	}
+}
+
+func TestDenyRuleWinsOverCatchAllAllow(t *testing.T) {
+	fake := newFakeAdapter()
+	fake.messages["plain"] = []mcpadapter.Message{
+		{ID: "d1", AccountID: "acc_test", From: "friend@gmail.com", To: "me@example.test", Subject: "Lunch?", ReceivedAt: "2026-12-03T10:00:00+08:00"},
+		{ID: "d2", AccountID: "acc_test", From: "friend@example.test", To: "me@example.test", Subject: "Lunch?", ReceivedAt: "2026-12-03T09:00:00+08:00"},
+	}
+	fake.bodies["d1"] = `<p>Lunch?</p>`
+	fake.bodies["d2"] = `<p>Lunch?</p>`
+
+	service := NewService(writeConfig(t, `{
+	  "allow": [{"subject": "***"}],
+	  "deny": [{"from": "*@gmail.com"}],
+	  "search_keywords": ["code"]
+	}`), fake)
+	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 20, "", "", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, item := range result.Items {
+		got[item.MessageID] = true
+	}
+	if got["d1"] {
+		t.Fatal("deny rule was ignored for catch-all allow")
+	}
+	if !got["d2"] {
+		t.Fatalf("allowed message missing: %#v", result.Items)
+	}
+}
+
+func TestLimitCountsAllowedMessagesNotRawScanned(t *testing.T) {
+	// Many denied messages must not consume the limit of allowed ones.
+	fake := newFakeAdapter()
+	fake.messages = map[string][]mcpadapter.Message{}
+	fake.messages["plain"] = []mcpadapter.Message{
+		{ID: "x1", AccountID: "acc_test", From: "spam@gmail.com", To: "me@example.test", Subject: "spam", ReceivedAt: "2026-12-03T10:00:00+08:00"},
+		{ID: "x2", AccountID: "acc_test", From: "spam@gmail.com", To: "me@example.test", Subject: "spam", ReceivedAt: "2026-12-03T09:59:00+08:00"},
+		{ID: "x3", AccountID: "acc_test", From: "spam@gmail.com", To: "me@example.test", Subject: "spam", ReceivedAt: "2026-12-03T09:58:00+08:00"},
+		{ID: "zz-ok", AccountID: "acc_test", From: "friend@example.test", To: "me@example.test", Subject: "hello", ReceivedAt: "2026-12-03T09:00:00+08:00"},
+	}
+	fake.bodies["zz-ok"] = `<p>hello</p>`
+
+	service := NewService(writeConfig(t, `{
+	  "allow": [{"subject": "***"}],
+	  "deny": [{"from": "*@gmail.com"}],
+	  "search_keywords": ["code"]
+	}`), fake)
+	result, err := service.ReadMail(context.Background(), Principal{TokenID: "reader-1"}, 1, "", "", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Items) != 1 || result.Items[0].MessageID != "zz-ok" {
+		t.Fatalf("items = %#v, want [zz-ok]", result.Items)
 	}
 }
 

@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -179,32 +178,55 @@ func (s *MCPService) forceSyncThrottled(ctx context.Context, tokenID string) boo
 	return stale
 }
 
-func (s *MCPService) collectHits(ctx context.Context, accountID string, limit int) []mcpadapter.Message {
+// scanPageSize is how many unread messages one adapter call returns while the
+// service walks the mailbox.
+const scanPageSize = 100
+
+// maxScanMessages bounds that walk so a mailbox full of denied or code-free
+// mail cannot make a single tool call hang.
+const maxScanMessages = 300
+
+// scanHits walks unread mail newest first and applies the MCP security rules
+// plus the per-call locator and time filters. The rules decide what is visible,
+// not a keyword list: deny wins, and when at least one allow rule exists a
+// message must match an allow rule. Only messages that pass reach visit, and
+// visit returns true once the caller has collected enough items.
+func (s *MCPService) scanHits(
+	ctx context.Context, accountID, subjectContains string,
+	window receivedWindow, visit func(mcpadapter.Message) bool,
+) {
 	seen := map[string]bool{}
-	var hits []mcpadapter.Message
-	for _, keyword := range s.security.Keywords() {
+	scanned := 0
+	for page := 0; scanned < maxScanMessages; page++ {
 		messages, err := s.adapter.SearchUnread(ctx, mcpadapter.SearchQuery{
-			Text: keyword, AccountID: accountID, Limit: limit,
+			AccountID: accountID, Limit: scanPageSize, Offset: page * scanPageSize,
 		})
 		if err != nil {
-			continue
+			return
 		}
 		for _, message := range messages {
 			if message.ID == "" || seen[message.ID] {
 				continue
 			}
-			hits = append(hits, message)
 			seen[message.ID] = true
+			scanned++
+			if !s.security.Allows(message.From, message.To, message.Subject) {
+				continue
+			}
+			if subjectContains != "" && !strings.Contains(strings.ToLower(message.Subject), strings.ToLower(subjectContains)) {
+				continue
+			}
+			if !window.allows(message.ReceivedAt, message.ReceivedTime) {
+				continue
+			}
+			if visit(message) {
+				return
+			}
 		}
-		if len(hits) > 0 {
-			break
+		if len(messages) < scanPageSize {
+			return
 		}
 	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].ReceivedAt > hits[j].ReceivedAt })
-	if len(hits) > limit {
-		hits = hits[:limit]
-	}
-	return hits
 }
 
 // ReadCode runs sync -> search -> security filter -> locator filter -> time
@@ -223,41 +245,30 @@ func (s *MCPService) ReadCode(
 	result := readCodeResult{Items: []codeItem{}}
 	result.Stale = s.forceSyncThrottled(ctx, principal.TokenID)
 	cap := clampLimit(limit)
-	for _, hit := range s.collectHits(ctx, accountID, cap) {
-		if !s.security.Allows(hit.From, hit.To, hit.Subject) {
-			continue
-		}
-		if subjectContains != "" && !strings.Contains(strings.ToLower(hit.Subject), strings.ToLower(subjectContains)) {
-			continue
-		}
-		if !window.allows(hit.ReceivedAt, hit.ReceivedTime) {
-			continue
-		}
+	s.scanHits(ctx, accountID, subjectContains, window, func(hit mcpadapter.Message) bool {
 		body, err := s.adapter.GetBody(ctx, hit.ID)
 		if err != nil {
-			continue
+			return false
 		}
 		text := htmlToText(body)
 		if serviceName != "" {
 			needle := strings.ToLower(serviceName)
 			if !strings.Contains(strings.ToLower(hit.Subject), needle) && !strings.Contains(strings.ToLower(text), needle) {
-				continue
+				return false
 			}
 		}
 		code := extractCode(text)
 		urls := extractURLs(text, body)
 		if code == "" && len(urls) == 0 {
-			continue
+			return false
 		}
 		result.Items = append(result.Items, codeItem{
 			MessageID: hit.ID, AccountID: hit.AccountID,
 			From: hit.From, Subject: hit.Subject, ReceivedAt: hit.ReceivedAt,
 			Code: code, URLs: urls, MarkedRead: false,
 		})
-		if len(result.Items) >= cap {
-			break
-		}
-	}
+		return len(result.Items) >= cap
+	})
 	return result, nil
 }
 
@@ -276,25 +287,16 @@ func (s *MCPService) ReadMail(
 	result := readMailResult{Items: []mailItem{}}
 	result.Stale = s.forceSyncThrottled(ctx, principal.TokenID)
 	cap := clampLimit(limit)
-	for _, hit := range s.collectHits(ctx, accountID, cap) {
-		if !s.security.Allows(hit.From, hit.To, hit.Subject) {
-			continue
-		}
-		if subjectContains != "" && !strings.Contains(strings.ToLower(hit.Subject), strings.ToLower(subjectContains)) {
-			continue
-		}
-		if !window.allows(hit.ReceivedAt, hit.ReceivedTime) {
-			continue
-		}
+	s.scanHits(ctx, accountID, subjectContains, window, func(hit mcpadapter.Message) bool {
 		body, err := s.adapter.GetBody(ctx, hit.ID)
 		if err != nil {
-			continue
+			return false
 		}
 		text := htmlToText(body)
 		if serviceName != "" {
 			needle := strings.ToLower(serviceName)
 			if !strings.Contains(strings.ToLower(hit.Subject), needle) && !strings.Contains(strings.ToLower(text), needle) {
-				continue
+				return false
 			}
 		}
 		urls := extractURLs(text, body)
@@ -307,10 +309,8 @@ func (s *MCPService) ReadMail(
 			Body: truncateRunes(text, maxReadMailChars),
 			URLs: urls,
 		})
-		if len(result.Items) >= cap {
-			break
-		}
-	}
+		return len(result.Items) >= cap
+	})
 	return result, nil
 }
 
