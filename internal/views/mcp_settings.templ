@@ -1,0 +1,277 @@
+package views
+
+import (
+	"strings"
+
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/copybutton"
+	"github.com/cristianadrielbraun/gofer/components/input"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/mcpserver"
+)
+
+// MCPSettingsTab is the body of Settings > MCP. The handler puts the safe view
+// model in the render context, so this fragment can refresh on its own after
+// an HTMX form post without rebuilding the whole settings page.
+templ MCPSettingsTab() {
+	{{ data := MCPSettingsDataFrom(ctx) }}
+	<div id="mcp-content" class="mt-6 space-y-6" data-mcp-settings>
+		if !data.Available {
+			<div class="settings-card bg-card rounded-lg border p-6">
+				<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "settings.mcp.unavailable") }</p>
+			</div>
+		} else {
+			@mcpStatusCard(data)
+			@mcpApiCard(data)
+			@mcpRulesCard(data)
+			@mcpTokensCard(data)
+		}
+	</div>
+}
+
+templ mcpStatusCard(data MCPSettingsData) {
+	<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		<div>
+			<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.mcp.status.title") }</h3>
+			<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.status.description") }</p>
+		</div>
+		<form hx-post="/api/settings/mcp/enabled" hx-target="#mcp-content" hx-swap="outerHTML" hx-trigger="change">
+			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<div class="min-w-0">
+					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.status.enabled") }</h4>
+					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.mcp.status.enabled_description") }</p>
+				</div>
+				<div class="w-full sm:w-44 shrink-0">
+					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
+						@switchcomp.Switch(switchcomp.Props{
+							ID: "mcp-enabled", Name: "enabled", Value: "true", Checked: data.Enabled,
+							Attributes: templ.Attributes{"aria-labelledby": "mcp-enabled-label"},
+						})
+					}
+				</div>
+			</div>
+		</form>
+		<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div class="min-w-0">
+				<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.status.transport") }</h4>
+				<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.mcp.status.transport_description") }</p>
+			</div>
+			<div class="w-full sm:w-64 shrink-0">
+				<code class="text-xs text-foreground break-all">{ i18n.T(ctx, "settings.mcp.status.transport_value") }</code>
+			</div>
+		</div>
+	</div>
+}
+
+templ mcpApiCard(data MCPSettingsData) {
+	<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		<div>
+			<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.mcp.api.title") }</h3>
+			<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.api.description") }</p>
+		</div>
+		<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div class="min-w-0">
+				<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.api.endpoint") }</h4>
+				<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.mcp.api.endpoint_description") }</p>
+			</div>
+			<div class="w-full sm:w-64 shrink-0">
+				<code class="text-xs text-foreground break-all">POST /mcp</code>
+			</div>
+		</div>
+		<div class="border-t border-border/60 pt-5 space-y-3">
+			for _, tool := range data.Tools {
+				@mcpApiTool(tool)
+			}
+		</div>
+	</div>
+}
+
+templ mcpApiTool(tool mcpserver.ToolSpec) {
+	<div class="rounded-md border border-border/60 bg-background/40 px-3 py-2">
+		<div class="flex flex-wrap items-center gap-2">
+			<code class="text-sm font-medium text-foreground">{ tool.Name }</code>
+			if !tool.ReadOnly {
+				<span class="text-xs text-muted-foreground">· { i18n.T(ctx, "settings.mcp.api.admin_only") }</span>
+			}
+		</div>
+		<p class="text-xs text-muted-foreground mt-1">{ tool.Description }</p>
+		if len(tool.Parameters) == 0 {
+			<p class="text-xs text-muted-foreground mt-2">{ i18n.T(ctx, "settings.mcp.api.no_parameters") }</p>
+		} else {
+			<ul class="mt-2 space-y-1">
+				for _, param := range tool.Parameters {
+					@mcpApiParam(param)
+				}
+			</ul>
+		}
+	</div>
+}
+
+templ mcpApiParam(param mcpserver.ToolParam) {
+	<li class="text-xs text-muted-foreground">
+		<code class="text-foreground">{ param.Name }</code>
+		<span> ({ param.Type })</span>
+		if param.Required {
+			<span> · { i18n.T(ctx, "settings.mcp.api.required") }</span>
+		}
+		if len(param.Enum) > 0 {
+			<span> · { strings.Join(param.Enum, ", ") }</span>
+		}
+		if param.DefaultText() != "" {
+			<span> · { i18n.T(ctx, "settings.mcp.api.default") }: { param.DefaultText() }</span>
+		}
+		if param.Description != "" {
+			<span class="block text-muted-foreground">{ param.Description }</span>
+		}
+	</li>
+}
+
+templ mcpRulesCard(data MCPSettingsData) {
+	<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		<div>
+			<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.mcp.rules.title") }</h3>
+			<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.rules.description") }</p>
+			<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.mcp.rules.hint") }</p>
+		</div>
+		if data.Error != "" {
+			<p class="text-xs text-destructive" role="alert">{ data.Error }</p>
+		}
+		@mcpRuleGroup("allow", i18n.T(ctx, "settings.mcp.rules.allow"), data.Allow)
+		@mcpRuleGroup("deny", i18n.T(ctx, "settings.mcp.rules.deny"), data.Deny)
+		<form hx-post="/api/settings/mcp/rules" hx-target="#mcp-content" hx-swap="outerHTML" class="border-t border-border/60 pt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end" data-mcp-add-rule>
+			<div class="flex-1 min-w-0">
+				<label class="block text-xs font-medium text-foreground mb-1" for="mcp-rule-mode">{ i18n.T(ctx, "settings.mcp.rules.mode") }</label>
+				<select id="mcp-rule-mode" name="mode" class="h-9 w-full min-w-0 rounded-md border border-input bg-input/30 px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]">
+					<option value="allow" selected>{ i18n.T(ctx, "settings.mcp.rules.allow") }</option>
+					<option value="deny">{ i18n.T(ctx, "settings.mcp.rules.deny") }</option>
+				</select>
+			</div>
+			<div class="flex-1 min-w-0">
+				<label class="block text-xs font-medium text-foreground mb-1" for="mcp-rule-from">{ i18n.T(ctx, "settings.mcp.rules.from") }</label>
+				@input.Input(input.Props{ID: "mcp-rule-from", Name: "from", Type: input.TypeText, Placeholder: "*@example.com", Class: "bg-background", Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off", "data-mcp-rule-from": ""}})
+			</div>
+			<div class="flex-1 min-w-0">
+				<label class="block text-xs font-medium text-foreground mb-1" for="mcp-rule-to">{ i18n.T(ctx, "settings.mcp.rules.to") }</label>
+				@input.Input(input.Props{ID: "mcp-rule-to", Name: "to", Type: input.TypeText, Placeholder: "*@example.com", Class: "bg-background", Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off", "data-mcp-rule-to": ""}})
+			</div>
+			<div class="flex-1 min-w-0">
+				<label class="block text-xs font-medium text-foreground mb-1" for="mcp-rule-subject">{ i18n.T(ctx, "settings.mcp.rules.subject") }</label>
+				@input.Input(input.Props{ID: "mcp-rule-subject", Name: "subject", Type: input.TypeText, Placeholder: i18n.T(ctx, "settings.mcp.rules.subject_placeholder"), Class: "bg-background", Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off", "data-mcp-rule-subject": ""}})
+			</div>
+			<div class="shrink-0">
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+					{ i18n.T(ctx, "settings.mcp.rules.add") }
+				}
+			</div>
+		</form>
+	</div>
+}
+
+templ mcpRuleGroup(mode string, label string, rules map[string][]string) {
+	<div class="border-t border-border/60 pt-4" data-mcp-rule-group={ mode }>
+		<h4 class="text-sm font-medium text-foreground mb-2">{ label }</h4>
+		<div class="space-y-1.5">
+			@mcpRuleRow(mode, "from", i18n.T(ctx, "settings.mcp.rules.from"), rules["from"])
+			@mcpRuleRow(mode, "to", i18n.T(ctx, "settings.mcp.rules.to"), rules["to"])
+			@mcpRuleRow(mode, "subject", i18n.T(ctx, "settings.mcp.rules.subject"), rules["subject"])
+		</div>
+	</div>
+}
+
+templ mcpRuleRow(mode string, dimension string, label string, values []string) {
+	<div class="flex items-center gap-2">
+		<span class="text-xs font-medium text-foreground shrink-0 sm:w-20">{ label }</span>
+		<div class="flex flex-wrap gap-1.5 min-w-0 flex-1">
+			if len(values) == 0 {
+				<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.rules.none") }</span>
+			}
+			for _, value := range values {
+				<form hx-post="/api/settings/mcp/rules/delete" hx-target="#mcp-content" hx-swap="outerHTML" class="inline-flex">
+					<input type="hidden" name="mode" value={ mode }/>
+					<input type="hidden" name="dimension" value={ dimension }/>
+					<input type="hidden" name="value" value={ value }/>
+					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Class: "gap-1.5 max-w-full"}) {
+						<span class="truncate">{ value }</span>
+						<span class="sr-only">{ i18n.T(ctx, "settings.mcp.rules.remove") }</span>
+						<span aria-hidden="true">×</span>
+					}
+				</form>
+			}
+		</div>
+	</div>
+}
+
+templ mcpTokensCard(data MCPSettingsData) {
+	<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		<div>
+			<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.mcp.tokens.title") }</h3>
+			<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.tokens.description") }</p>
+		</div>
+		if data.OneTimeToken != "" {
+			<div class="rounded-md border border-primary/30 bg-primary/10 p-3" data-mcp-one-time-token>
+				<p class="text-xs font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.tokens.one_time") }</p>
+				<div class="flex items-center gap-2 mt-2">
+					<code id="mcp-one-time-token-value" class="text-xs text-foreground break-all">{ data.OneTimeToken }</code>
+					@copybutton.CopyButton(copybutton.Props{TargetID: "mcp-one-time-token-value", Label: i18n.T(ctx, "settings.mcp.tokens.copy")})
+				</div>
+			</div>
+		}
+		<form hx-post="/api/settings/mcp/tokens" hx-target="#mcp-content" hx-swap="outerHTML" class="border-t border-border/60 pt-5 flex flex-col gap-3 sm:flex-row sm:items-end" data-mcp-create-token>
+			<div class="flex-[2] min-w-0">
+				<label class="block text-xs font-medium text-foreground mb-1" for="mcp-token-name">{ i18n.T(ctx, "settings.mcp.tokens.name") }</label>
+				@input.Input(input.Props{ID: "mcp-token-name", Name: "name", Type: input.TypeText, Class: "bg-background", Attributes: templ.Attributes{"maxlength": "80", "autocomplete": "off", "data-mcp-token-name": ""}})
+			</div>
+			<div class="flex-1 min-w-0">
+				<span class="block text-xs font-medium text-foreground mb-1">{ i18n.T(ctx, "settings.mcp.tokens.admin") }</span>
+				@settingsSwitchBox(i18n.T(ctx, "settings.mcp.tokens.admin")) {
+					@switchcomp.Switch(switchcomp.Props{ID: "mcp-token-admin", Name: "admin", Value: "true", Attributes: templ.Attributes{"aria-label": i18n.T(ctx, "settings.mcp.tokens.admin")}})
+				}
+			</div>
+			<div class="shrink-0">
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+					{ i18n.T(ctx, "settings.mcp.tokens.create") }
+				}
+			</div>
+		</form>
+		<div class="border-t border-border/60 pt-5 space-y-3" data-mcp-token-list>
+			if len(data.Tokens) == 0 {
+				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.tokens.empty") }</p>
+			}
+			for _, token := range data.Tokens {
+				<div class="flex flex-col gap-2 rounded-md border border-border/60 bg-background/40 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+					<div class="min-w-0 space-y-0.5">
+						<p class="text-sm font-medium text-foreground">
+							{ token.Name }
+							<span class="ml-1 text-xs font-normal text-muted-foreground">{ token.Prefix }</span>
+						</p>
+						<p class="text-xs text-muted-foreground">
+							{ i18n.T(ctx, "settings.mcp.tokens.created") } { token.CreatedAt }
+							if token.LastUsedAt != "" {
+								· { i18n.T(ctx, "settings.mcp.tokens.last_used") } { token.LastUsedAt }
+							}
+							· { i18n.T(ctx, "settings.mcp.tokens.kind") }:
+							if token.Admin {
+								{ i18n.T(ctx, "settings.mcp.tokens.administrator") }
+							} else {
+								{ i18n.T(ctx, "settings.mcp.tokens.readonly") }
+							}
+						</p>
+					</div>
+					<div class="shrink-0">
+						if token.Revoked {
+							<span class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.mcp.tokens.revoked") }</span>
+						} else {
+							<form hx-post="/api/settings/mcp/tokens/revoke" hx-target="#mcp-content" hx-swap="outerHTML">
+								<input type="hidden" name="id" value={ token.ID }/>
+								@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+									{ i18n.T(ctx, "settings.mcp.tokens.revoke") }
+								}
+							</form>
+						}
+					</div>
+				</div>
+			}
+		</div>
+	</div>
+}

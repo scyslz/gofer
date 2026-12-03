@@ -22,6 +22,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/mcpserver"
 	"github.com/cristianadrielbraun/gofer/internal/notifications"
 	"github.com/cristianadrielbraun/gofer/internal/store"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -143,6 +144,25 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	}
 	app.mailbox = handler.New(s.central, centralAccounts, syncer, blobs, app.auth, publicKey, app.flows)
 	app.mailbox.SetTestPushSender(app.notifications.SendTestPush)
+	// MCP settings are instance-wide. Managed administrators manage them from
+	// Settings > MCP, stored in the central database with no schema change.
+	settingsUserID := "default"
+	if state, err := app.auth.SetupState(ctx); err == nil && state.Initialized && state.OwnerUserID != "" {
+		settingsUserID = state.OwnerUserID
+	}
+	// app_settings has a foreign key to users. A managed install that has not
+	// created its owner yet simply has no MCP settings until setup completes.
+	owner, err := app.auth.GetUserByID(ctx, settingsUserID)
+	if err != nil {
+		return nil, fmt.Errorf("look up MCP settings owner: %w", err)
+	}
+	if owner != nil {
+		mcpStore, err := mcpserver.NewSettingsStore(ctx, s.central, s.key, settingsUserID, dataDir)
+		if err != nil {
+			return nil, fmt.Errorf("load MCP settings: %w", err)
+		}
+		app.mailbox.SetMCPStore(mcpStore)
+	}
 	mux := http.NewServeMux()
 	if err := app.mailbox.RegisterUserStorageRoutes(ctx, mux, s.routing, handler.UserStorageOptions{
 		Accounts: accounts, IMAP: app.imap, Credentials: app.credentials,

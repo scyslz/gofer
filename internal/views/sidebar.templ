@@ -552,6 +552,9 @@ templ SettingsSidebar(activeTab string, width string) {
 			@SettingsSidebarItem(activeTab, "regional", i18n.T(ctx, "settings.section.regional.title"))
 			@SettingsSidebarItem(activeTab, "compose-display", i18n.T(ctx, "settings.section.compose-display.title"))
 			@SettingsSidebarItem(activeTab, "security", i18n.T(ctx, "settings.section.security.title"))
+			if CanManageMCPSettings(ctx) {
+				@SettingsSidebarItem(activeTab, "mcp", i18n.T(ctx, "settings.section.mcp.title"))
+			}
 			@SettingsSidebarItem(activeTab, "advanced", i18n.T(ctx, "settings.section.advanced.title"))
 			@SettingsSidebarItem(activeTab, "export-import", i18n.T(ctx, "settings.section.export-import.title"))
 			@SettingsSidebarItem(activeTab, "about", i18n.T(ctx, "settings.section.about.title"))
@@ -619,6 +622,8 @@ templ SettingsSidebarItemIcon(value string) {
 			@icon.Pen(icon.Props{Class: "size-4"})
 		case "security":
 			@icon.ShieldCheck(icon.Props{Class: "size-4"})
+		case "mcp":
+			@icon.PlugZap(icon.Props{Class: "size-4"})
 		case "advanced":
 			@icon.SlidersHorizontal(icon.Props{Class: "size-4"})
 		case "export-import":

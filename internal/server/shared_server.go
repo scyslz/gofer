@@ -13,6 +13,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/mcpadapter"
+	"github.com/cristianadrielbraun/gofer/internal/mcpserver"
 	"github.com/cristianadrielbraun/gofer/internal/notifications"
 	"github.com/cristianadrielbraun/gofer/internal/runtimeguard"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -194,6 +196,30 @@ func RunShared(rootCtx context.Context) error {
 	h.StartCalendarSync(ctx)
 	h.StartOutgoingSendWorker(ctx)
 	h.StartMessageMutationWorker(ctx)
+
+	// In-process MCP extension: reuses the open database, sync orchestrator and
+	// the handler's mutation wake. It makes no HTTP request to Gofer.
+	mcpUserID := "default"
+	if user := authManager.GetDefaultUser(); user != nil {
+		mcpUserID = user.ID
+	}
+	if fromEnv := strings.TrimSpace(os.Getenv("GOFER_MCP_USER_ID")); fromEnv != "" {
+		mcpUserID = fromEnv
+	}
+	settingsUserID := "default"
+	if state, err := authManager.SetupState(context.Background()); err == nil && state.Initialized && state.OwnerUserID != "" {
+		settingsUserID = state.OwnerUserID
+	}
+	mcpStore, err := mcpserver.NewSettingsStore(context.Background(), db, secretKey, settingsUserID, dataDir)
+	if err != nil {
+		log.Fatalf("failed to load MCP settings: %v", err)
+	}
+	mcpSecurity := mcpStore.Security()
+	mcpService := mcpserver.NewService(mcpSecurity, mcpadapter.New(db, syncer, h, mcpUserID))
+	mcpServer := mcpserver.NewServerWithStore(mcpService, mcpSecurity, mcpStore, dataDir)
+	h.SetMCPStore(mcpStore)
+	log.Printf("boot: MCP endpoint served at /mcp on the main listener")
+
 	h.StartMailRetentionWorker(ctx)
 	h.StartAuthenticationEventRetentionWorker(ctx)
 	h.StartMailExports(ctx)
@@ -207,11 +233,20 @@ func RunShared(rootCtx context.Context) error {
 	h.StartAccountDeletionCleanup(ctx)
 
 	compress := handler.CompressResponses
-	var handler http.Handler = h.LocaleMiddleware(views.WithListViewCookie(mux))
-	handler = authManager.Middleware(handler)
-	handler = compress(handler)
-	handler = httpConfig.Middleware(handler)
-	handler = httpConfig.ClientNetworkMiddleware(authConfig.Enabled, handler)
+	appHandler := h.LocaleMiddleware(views.WithListViewCookie(mux))
+	appHandler = authManager.Middleware(appHandler)
+	appHandler = compress(appHandler)
+	appHandler = httpConfig.Middleware(appHandler)
+
+	// The MCP endpoint is served on Gofer's main listener at path /mcp. It is
+	// routed around the browser session, CSRF/Origin and compression middleware
+	// above (MCP clients authenticate with a Bearer token and send no browser
+	// headers), but stays inside the client network allowlist below.
+	outer := http.NewServeMux()
+	outer.Handle("/mcp", mcpServer.Handler())
+	outer.Handle("/", appHandler)
+
+	var handler http.Handler = httpConfig.ClientNetworkMiddleware(authConfig.Enabled, outer)
 	handler = withHealth(handler, func(ctx context.Context) error {
 		return db.Read().PingContext(ctx)
 	})

@@ -29,6 +29,7 @@ var untranslatedTextAllowed = map[string]bool{
 	// Settings, commands and paths an administrator types as shown.
 	"GOFER_OUTLOOK_WEBHOOKS=true": true, "GOFER_BASE_URL": true,
 	"gofer auth users list": true, "/webhooks/outlook": true, "mailto:": true, "etag": true,
+	"POST /mcp": true,
 	// Sample addresses and people in examples and previews.
 	"jane@work.example": true, "jane@example.com": true, "lab.example.test": true, "mailhog.local": true,
 	"Ana": true, "Alex Smith": true, "Cristian Braun": true, "CB": true,

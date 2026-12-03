@@ -23,6 +23,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	smtpclient "github.com/cristianadrielbraun/gofer/internal/mail/smtp"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/mcpserver"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
 	"github.com/cristianadrielbraun/gofer/internal/providerquota"
@@ -82,6 +83,7 @@ type Handler struct {
 	blobStore                  *store.BlobStore
 	auth                       *auth.Manager
 	mailboxAuth                *mailauth.Service
+	mcpStore                   *mcpserver.SettingsStore
 	avatar                     *avatarresolver.Resolver
 	avatarProviders            map[string]bool
 	bodyClientMu               sync.Mutex
@@ -387,6 +389,18 @@ func (h *Handler) userID(ctx context.Context) string {
 	return u.ID
 }
 
+// SignalMutationWake lets an in-process worker wake the message mutation
+// worker immediately instead of waiting for its periodic ticker.
+func (h *Handler) SignalMutationWake() {
+	h.signalMessageMutationWorker()
+}
+
+// WithUserDBForMCP runs fn against the user's routed database. Personal mode
+// has no routing and uses the shared database.
+func (h *Handler) WithUserDBForMCP(ctx context.Context, userID string, fn func(*storage.DB) error) error {
+	return h.withUserDB(ctx, userID, fn)
+}
+
 func (h *Handler) ownedAccount(ctx context.Context, accountID string) (*models.Account, error) {
 	if h.userMutationState != nil {
 		if err := h.checkUserMessageMutation(ctx, &storage.MessageMutationInfo{AccountID: accountID, AccountProvider: "imap"}); err != nil {
@@ -626,6 +640,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/accounts/{id}/mailbox-size", h.handleMailboxSize)
 	mux.HandleFunc("GET /settings", h.handleSettings)
 	mux.HandleFunc("GET /settings/{tab}", h.handleSettingsTab)
+	h.registerMCPSettingsRoutes(func(pattern string, handler http.HandlerFunc) { mux.HandleFunc(pattern, handler) })
 	mux.HandleFunc("POST /api/settings/about/update-check", h.handleAboutUpdateCheck)
 	mux.HandleFunc("GET /settings/about/licenses", h.handleAboutLicenses)
 	h.registerSecuritySettingsRoutes(func(pattern string, handler http.HandlerFunc) {
@@ -3806,8 +3821,31 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {
 	tab := r.PathValue("tab")
-	if tab != "accounts" && tab != "sync" && tab != "rules" && tab != "operations" && tab != "contacts" && tab != "appearance" && tab != "regional" && tab != "compose-display" && tab != "security" && tab != "advanced" && tab != "export-import" && tab != "about" {
+	if tab != "accounts" && tab != "sync" && tab != "rules" && tab != "operations" && tab != "contacts" && tab != "appearance" && tab != "regional" && tab != "compose-display" && tab != "security" && tab != "advanced" && tab != "export-import" && tab != "about" && tab != "mcp" {
 		http.NotFound(w, r)
+		return
+	}
+	if tab == "mcp" {
+		if h.mcpStore == nil || !views.CanManageMCPSettings(r.Context()) {
+			http.Error(w, i18n.T(r.Context(), "server.error.authentication_required"), http.StatusForbidden)
+			return
+		}
+		r = r.WithContext(views.WithMCPSettingsData(r.Context(), h.mcpSettingsData(r, "", "")))
+		// MCP settings are instance-wide. Render them without routing into a
+		// user's mailbox store, which a management administrator does not have.
+		ctx := r.Context()
+		accounts, _ := h.db.GetAccounts(ctx, h.userID(ctx))
+		uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
+		if r.Header.Get("HX-Request") == "true" {
+			w.Header().Set("Content-Type", "text/html")
+			if r.Header.Get("HX-Target") == "settings-content" {
+				_ = views.SettingsPage(accounts, models.SyncSettings{}, "mcp", uiSettings, nil).Render(ctx, w)
+			} else {
+				_ = views.SettingsPartial(accounts, models.SyncSettings{}, "mcp", uiSettings, nil).Render(ctx, w)
+			}
+			return
+		}
+		_ = views.SettingsLayout(accounts, models.SyncSettings{}, "mcp", uiSettings, nil).Render(ctx, w)
 		return
 	}
 	if tab == "security" {

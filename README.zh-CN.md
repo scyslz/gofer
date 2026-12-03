@@ -112,7 +112,7 @@ task dev      # 带热重载的开发服务器，地址为 http://local.localhos
 task release  # 自包含的二进制文件，输出到 ./dist/gofer
 ```
 
-其他内容，比如反向代理和 OAuth 客户端，请参阅 [docs/setup.zh-CN.md](./docs/setup.zh-CN.md) 和 [`.env.example`](./.env.example)。
+其他内容，比如反向代理和 OAuth 客户端，请参阅 [docs/setup.zh-CN.md](./docs/setup.zh-CN.md) 和 [`.env.example`](./.env.example)。内置 MCP 端点（读取验证码）的说明见 [docs/mcp.md](./docs/mcp.md)（英文）。
 
 > [!IMPORTANT]
 > 升级前请备份你的 `data/` 目录。数据库一旦被新版本更新，旧版本就无法再打开它。

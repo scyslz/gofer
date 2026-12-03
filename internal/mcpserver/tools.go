@@ -1,0 +1,78 @@
+package mcpserver
+
+import "fmt"
+
+// ToolParam describes one input parameter of an MCP tool. It is the shared
+// definition used by both the tools/list JSON-RPC schema and the settings
+// page's API reference, so the two cannot drift apart.
+type ToolParam struct {
+	Name        string
+	Type        string // "number" or "string"
+	Required    bool
+	Default     any // nil means no default
+	Description string
+	Enum        []string
+	Minimum     any // nil means no minimum (numbers only)
+	Maximum     any // nil means no maximum (numbers only)
+}
+
+// DefaultText renders the default value for the API reference, or "" when the
+// parameter has no default.
+func (p ToolParam) DefaultText() string {
+	if p.Default == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v", p.Default)
+}
+
+// ToolSpec describes one MCP tool. It is the single source of truth for the
+// tool's name, description and parameters: both the tools/list RPC and the
+// settings page read from this list.
+type ToolSpec struct {
+	Name        string
+	Description string
+	// ReadOnly tools may be called with a normal bearer token and are exposed
+	// with a readOnlyHint. Non-read-only tools require an administrator token.
+	ReadOnly   bool
+	Parameters []ToolParam
+}
+
+// ToolSpecs returns the fixed catalog of MCP tools in presentation order.
+func ToolSpecs() []ToolSpec {
+	return []ToolSpec{
+		{
+			Name:        "read_code",
+			Description: "Sync Gofer mail and return unread verification codes and safe links.",
+			ReadOnly:    true,
+			Parameters: []ToolParam{
+				{Name: "limit", Type: "number", Default: 20, Minimum: 1, Maximum: 100, Description: "Maximum items, 1-100 (default 20)."},
+				{Name: "account_id", Type: "string", Description: "Only this Gofer account."},
+				{Name: "service", Type: "string", Description: "Narrow to a string in the subject or body."},
+				{Name: "subject_contains", Type: "string", Description: "Narrow to a substring of the subject."},
+			},
+		},
+		{
+			Name:        "list_accounts",
+			Description: "List Gofer account ids and emails when known.",
+			ReadOnly:    true,
+		},
+		{
+			Name:        "add_rule",
+			Description: "Add an allow/deny rule for from, to or subject. Admin token only.",
+			Parameters: []ToolParam{
+				{Name: "mode", Type: "string", Required: true, Enum: []string{"allow", "deny"}, Description: "allow or deny"},
+				{Name: "dimension", Type: "string", Required: true, Enum: []string{"from", "to", "subject"}, Description: "from, to or subject"},
+				{Name: "value", Type: "string", Required: true, Description: "Rule value, e.g. *@example.com or *code*."},
+			},
+		},
+		{
+			Name:        "remove_rule",
+			Description: "Remove an allow/deny rule for from, to or subject. Admin token only.",
+			Parameters: []ToolParam{
+				{Name: "mode", Type: "string", Required: true, Enum: []string{"allow", "deny"}, Description: "allow or deny"},
+				{Name: "dimension", Type: "string", Required: true, Enum: []string{"from", "to", "subject"}, Description: "from, to or subject"},
+				{Name: "value", Type: "string", Required: true, Description: "Rule value to remove."},
+			},
+		},
+	}
+}

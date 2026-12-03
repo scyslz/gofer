@@ -113,7 +113,7 @@ task dev      # dev server with hot reload, at http://local.localhost:8090
 task release  # self-contained binary at ./dist/gofer
 ```
 
-Everything else, like reverse proxies and OAuth clients, is in [docs/setup.md](./docs/setup.md) and [`.env.example`](./.env.example).
+Everything else, like reverse proxies and OAuth clients, is in [docs/setup.md](./docs/setup.md) and [`.env.example`](./.env.example). The built-in MCP endpoint for reading verification codes is documented in [docs/mcp.md](./docs/mcp.md).
 
 > [!IMPORTANT]
 > Back up your `data/` directory before upgrading. An older version can't open the database once a newer one has updated it.

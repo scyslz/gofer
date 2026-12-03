@@ -143,7 +143,10 @@ const ManagementAccountPath = "/admin/account"
 func (m *Manager) enforceUserSurface(w http.ResponseWriter, r *http.Request, user *User) bool {
 	path := r.URL.Path
 	managementRoute := m.isManagementRoute(path)
-	sharedSecurityRoute := path == "/auth/logout" || path == "/settings/security" || strings.HasPrefix(path, "/settings/security/")
+	// MCP settings are instance-wide and administered like security settings,
+	// so management administrators may use the same surface for them.
+	sharedSecurityRoute := path == "/auth/logout" || path == "/settings/security" || strings.HasPrefix(path, "/settings/security/") ||
+		path == "/settings/mcp" || strings.HasPrefix(path, "/api/settings/mcp/")
 
 	if user.IsManagement() {
 		allowed := managementRoute || sharedSecurityRoute

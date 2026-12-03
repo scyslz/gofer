@@ -68,7 +68,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 	routed := &Handler{db: h.db, auth: h.auth, syncer: h.syncer, userStorage: routing,
 		blobStore: h.blobStore,
 		userIMAP:  option.IMAP, userCredentials: option.Credentials, userAccounts: option.Accounts, userAccountHooks: option.Hooks, userStorageContext: ctx, userDeletions: make(map[string]*userAccountDeletionJob),
-		vapidPublicKey: h.vapidPublicKey, testPush: h.testPush, userBackfillQueue: make(chan userContactBackfillJob, 32),
+		vapidPublicKey: h.vapidPublicKey, testPush: h.testPush, mcpStore: h.mcpStore, userBackfillQueue: make(chan userContactBackfillJob, 32),
 		googleTranslator:         h.googleTranslator,
 		remoteResourceDownloader: h.remoteResourceDownloader,
 		messageFileKey:           h.messageFileKey,
@@ -318,6 +318,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 	private("GET /settings/operations/actions/{id}", routed.handleSettingsMailActionChanges)
 	private("GET /settings", routed.handleSettings)
 	private("GET /settings/{tab}", routed.handleSettingsTab)
+	routed.registerMCPSettingsRoutes(private)
 	// The About page's update check and license texts read nothing of the
 	// user's, so they need no storage.
 	mux.HandleFunc("POST /api/settings/about/update-check", routed.handleAboutUpdateCheck)
