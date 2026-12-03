@@ -33,15 +33,20 @@ func DocsHandler() http.Handler {
 	})
 }
 
+type schemaItem struct {
+	Type string `json:"type"`
+}
+
 type schemaParameter struct {
-	Name        string   `json:"name"`
-	Type        string   `json:"type"`
-	Required    bool     `json:"required"`
-	Default     any      `json:"default,omitempty"`
-	Enum        []string `json:"enum,omitempty"`
-	Minimum     any      `json:"min,omitempty"`
-	Maximum     any      `json:"max,omitempty"`
-	Description string   `json:"description,omitempty"`
+	Name        string      `json:"name"`
+	Type        string      `json:"type"`
+	Required    bool        `json:"required"`
+	Default     any         `json:"default,omitempty"`
+	Items       *schemaItem `json:"items,omitempty"`
+	Enum        []string    `json:"enum,omitempty"`
+	Minimum     any         `json:"min,omitempty"`
+	Maximum     any         `json:"max,omitempty"`
+	Description string      `json:"description,omitempty"`
 }
 
 type schemaTool struct {
@@ -65,9 +70,13 @@ func buildSchemaDocument() schemaDocument {
 	for _, spec := range specs {
 		parameters := make([]schemaParameter, 0, len(spec.Parameters))
 		for _, parameter := range spec.Parameters {
+			var items *schemaItem
+			if parameter.Type == "array" && parameter.Items != "" {
+				items = &schemaItem{Type: parameter.Items}
+			}
 			parameters = append(parameters, schemaParameter{
 				Name: parameter.Name, Type: parameter.Type, Required: parameter.Required,
-				Default: parameter.Default, Enum: parameter.Enum,
+				Default: parameter.Default, Items: items, Enum: parameter.Enum,
 				Minimum: parameter.Minimum, Maximum: parameter.Maximum,
 				Description: parameter.Description,
 			})

@@ -6004,6 +6004,7 @@ func (db *DB) getEmailByID(ctx context.Context, id, userID string) (*models.Emai
 		email.Body = template.HTML(fmt.Sprintf("<p>%s</p>", snippet))
 	}
 	if dateReceived.Valid {
+		email.ReceivedTime = dateReceived.Time
 		email.Date = formatRelativeDate(ctx, dateReceived.Time, now, loc)
 		email.DateWithTime = formatRelativeDateWithTime(ctx, dateReceived.Time, now, loc)
 		email.DateFull = formatFullDateTime(ctx, dateReceived.Time, loc)
@@ -6463,6 +6464,7 @@ func (db *DB) scanEmailRows(ctx context.Context, rows *sql.Rows) ([]models.Email
 			r.email.ThreadID = threadID.String
 		}
 		if dateReceived.Valid {
+			r.email.ReceivedTime = dateReceived.Time
 			r.email.Date = formatRelativeDate(ctx, dateReceived.Time, now, loc)
 			r.email.DateWithTime = formatRelativeDateWithTime(ctx, dateReceived.Time, now, loc)
 		}
@@ -6867,6 +6869,7 @@ func (db *DB) SearchMessages(ctx context.Context, userID string, query string, l
 		r.email.IsStarred = isStarred == 1
 		r.email.HasAttachment = hasAttach == 1
 		if dateReceived.Valid {
+			r.email.ReceivedTime = dateReceived.Time
 			r.email.Date = formatRelativeDate(ctx, dateReceived.Time, now, loc)
 			r.email.DateWithTime = formatRelativeDateWithTime(ctx, dateReceived.Time, now, loc)
 		}

@@ -12,6 +12,9 @@ type Message struct {
 	To         string
 	Subject    string
 	ReceivedAt string
+	// ReceivedTime is the raw timestamp used for since/max-age filtering.
+	// ReceivedAt stays the display string.
+	ReceivedTime time.Time
 }
 
 // Account is an account id and its address when Gofer knows it.

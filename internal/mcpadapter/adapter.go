@@ -80,6 +80,7 @@ func (a *Adapter) SearchUnread(ctx context.Context, query SearchQuery) ([]Messag
 		messages = append(messages, Message{
 			ID: email.ID, AccountID: email.AccountID, From: from,
 			To: to, Subject: email.Subject, ReceivedAt: receivedAt,
+			ReceivedTime: email.ReceivedTime,
 		})
 	}
 	return messages, nil

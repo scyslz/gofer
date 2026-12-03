@@ -24,10 +24,10 @@ internal/mcpserver/    业务层与 MCP 端点（从原 extensions/mcp 搬迁）
 
 ## 连接 MCP
 
-MCP 端点与 Gofer 主进程**同端口**，路径为 `/mcp`，不再单独监听 8091。若 Gofer 运行在 `http://127.0.0.1:18090`，MCP 端点就是 `http://127.0.0.1:18090/mcp`：
+MCP 端点与 Gofer 主进程**同端口**，路径为 `/mcp`，不再单独监听其他端口。若 Gofer 运行在 `http://<gofer-host>:<port>`，MCP 端点就是 `http://<gofer-host>:<port>/mcp`：
 
 ```
-POST http://127.0.0.1:18090/mcp
+POST <GOFER_BASE_URL>/mcp
 Authorization: Bearer <token>
 Content-Type: application/json
 ```
@@ -38,7 +38,7 @@ Content-Type: application/json
 {
   "mcpServers": {
     "gofer-codes": {
-      "url": "http://127.0.0.1:18090/mcp",
+      "url": "<GOFER_BASE_URL>/mcp",
       "headers": { "Authorization": "Bearer <read-token>" }
     }
   }
@@ -80,7 +80,7 @@ token 只以 HMAC-SHA256（Gofer 的 `secret.key`）哈希保存，明文只在 
 
 规则语义与之前一致：三维 AND、deny 优先、allow 收窄、空 allow 不限制；`from`/`to` 支持精确、`*@域名`、域名后缀（不区分大小写）；`subject` 支持精确与 `*关键词*`（不区分大小写）；不支持正则；`*`（`from`/`to` 也可写 `*@*`）表示匹配所有——放 deny 即全拦、放 allow 即全放行（仍受 deny 约束）。默认配置预置常用验证码 allow subject 规则，并内置一组 deny：Gmail/Outlook/Hotmail/Live/iCloud 发件人，以及密码重置、登录、证券类主题（deny 优先，`*登录*` 会覆盖 allow 的 `*登录码*`，这是有意为之）。管理员可在 UI 删除对应 deny 规则放行，已删除的规则不会在重启后自动加回。完整默认列表见 [`docs/mcp.md`](../../docs/mcp.md)。
 
-只读 token 可以调用 `read_code` / `list_accounts`；`add_rule` / `remove_rule` 需要管理员 token（`GOFER_MCP_ADMIN_TOKEN` 或 `mcp.json` 的 `admin_token`）。token 常量时间比较，只保留 SHA-256 前缀用于 5 秒节流，绝不回显或写日志。
+只读 token 可以调用 `read_code` / `read_mail` / `mark_read` / `list_accounts`；`add_rule` / `remove_rule` 需要管理员 token（`GOFER_MCP_ADMIN_TOKEN` 或 `mcp.json` 的 `admin_token`）。token 常量时间比较，只保留 SHA-256 前缀用于 5 秒节流，绝不回显或写日志。
 
 ## 环境变量
 
@@ -94,15 +94,19 @@ token 只以 HMAC-SHA256（Gofer 的 `secret.key`）哈希保存，明文只在 
 
 ## tools 与返回结构
 
-`read_code(limit=20≤100, account_id?, service?, subject_contains?)`、`list_accounts()`、`add_rule(mode, dimension, value)`、`remove_rule(mode, dimension, value)`。
+`read_code(limit=20≤100, account_id?, service?, subject_contains?, since?, max_age_minutes?)`、`read_mail(同 read_code 参数)`、`mark_read(message_ids 1..100)`、`list_accounts()`、`add_rule(mode, dimension, value)`、`remove_rule(mode, dimension, value)`。
 
-`read_code` 顺序：强制同步（180 秒等 `manual-sync-complete`，超时/失败置 `stale:true`，同 token 5 秒节流）→ 未读搜索（关键词轮换）→ 安全过滤 → `service`/`subject_contains` 叠加收窄 → 读正文 → 提取 → 只标返回且提取成功的邮件 → 一次性返回全部命中项。服务端不去重、不判有效期，由 AI 按 `received_at` 判断。
+`read_code` 顺序：强制同步（180 秒等 `manual-sync-complete`，超时/失败置 `stale:true`，同 token 5 秒节流）→ 未读搜索（关键词轮换）→ 安全过滤 → `service`/`subject_contains` 叠加收窄 → `since`/`max_age_minutes` 时间过滤（同时给取更严格；无法解析 `received_at` 时跳过）→ 读正文 → 提取 → 一次性返回全部命中项，**不改已读状态**。服务端不去重、不判有效期，由 AI 按 `received_at` 判断。
 
 ```json
 {"stale":false,"items":[{"message_id":"1","account_id":"acc_x","from":"noreply@example.test",
   "subject":"Your verification code","received_at":"2026-11-27T08:26:00+08:00",
-  "code":"254922","urls":["https://example.test/verify"],"marked_read":true}]}
+  "code":"254922","urls":["https://example.test/verify"],"marked_read":false}]}
 ```
+
+`read_mail` 走同样的同步/规则/定位/时间过滤/正文读取流程，返回 `htmlToText` 截断到约 4000 字符的正文与 `urls`（仅 `http`/`https`），**不提取 code、不标已读**，用于 `read_code` 没命中时兜底查看邮件。
+
+`mark_read(message_ids)` 对每个 id 调 `MarkRead`，返回 `{"marked":[...],"failed":[{"id","error"}]}`；服务端不判断验证是否成功，由 AI 在**成功使用**验证码或链接后主动调用。`read_code` / `read_mail` 都不会自动标已读。
 
 code 优先 `(?<!\d)\d{6}(?!\d)`（Go 中用边界检查实现），其次 4–8 位字母数字；URL 只保留 `http`/`https`，丢弃 `javascript:` / `data:` / `file:`，其余原样交给 AI。
 
@@ -118,7 +122,7 @@ go vet ./...
 
 适配层测试用临时 SQLite 数据库，覆盖未读搜索、正文读取、账号列表、标已读即时唤醒、同步成功/超时/已在运行；业务层测试覆盖规则引擎、提取、节流、收窄、token 权限与 HTTP 鉴权。所有测试数据均为虚构，不连真实服务，不回显任何凭据。
 
-手动验证：启动 Gofer 后，用只读 token 调用 `read_code`，观察 `stale` 与 `marked_read`；立即再次调用确认 5 秒内只触发一次同步；用 admin token 增删规则，确认 `data/mcp/mcp.json` 被原子更新且权限仍为 0600；检查 Gofer 的 message mutation worker 在 `MarkRead` 后立即处理队列，而不是等周期性 ticker。
+手动验证：启动 Gofer 后，用只读 token 调用 `read_code`，确认 `marked_read` 仍为 `false`；再调用 `mark_read` 显式标记；立即再次调用确认 5 秒节流内只触发一次同步；用 admin token 增删规则，确认 `data/mcp/mcp.json` 被原子更新且权限仍为 0600；检查 Gofer 的 message mutation worker 在 `MarkRead` 后立即处理队列，而不是等周期性 ticker。
 
 ## 与调研符号的差异（以源码为准）
 

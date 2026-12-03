@@ -9,11 +9,11 @@ port to open.
 The endpoint speaks JSON-RPC 2.0 over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http).
 
 ```
-POST http://<GOFER_ADDR>/mcp
+POST <GOFER_BASE_URL>/mcp
 ```
 
-If Gofer is running at `http://127.0.0.1:18090`, the MCP endpoint is
-`http://127.0.0.1:18090/mcp`.
+If Gofer is running at `http://<gofer-host>:<port>`, the MCP endpoint is
+`http://<gofer-host>:<port>/mcp`.
 
 ### Public documentation (no sign-in)
 
@@ -40,7 +40,7 @@ There are two kinds of token:
 
 | Kind | Can call | Created in |
 | --- | --- | --- |
-| Read-only | `read_code`, `list_accounts` | Settings → MCP → Access tokens |
+| Read-only | `read_code`, `read_mail`, `mark_read`, `list_accounts` | Settings → MCP → Access tokens |
 | Administrator | the above, plus `add_rule`, `remove_rule` | Settings → MCP → Access tokens, or the `GOFER_MCP_ADMIN_TOKEN` environment variable |
 
 Tokens are stored only as an HMAC-SHA256 hash. The plaintext is shown **once**,
@@ -58,7 +58,8 @@ Settings → MCP → "Tools / API" card, so the two cannot drift apart.
 
 ### `read_code`
 
-Sync the mailbox and return unread verification codes and safe links.
+Sync the mailbox and return unread verification codes and safe links. It only
+reads: `read_code` never changes the read state of a message.
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -66,6 +67,12 @@ Sync the mailbox and return unread verification codes and safe links.
 | `account_id` | string | no | — | Only this Gofer account. |
 | `service` | string | no | — | Narrow to a string in the subject or body. |
 | `subject_contains` | string | no | — | Narrow to a substring of the subject. |
+| `since` | string | no | — | Only messages received at or after this RFC3339 time, e.g. `2026-11-27T08:00:00+08:00`. |
+| `max_age_minutes` | number | no | — | Only messages from the last N minutes; `0` or omitted disables the filter. |
+
+When both time filters are given, the stricter (later) cutoff wins. Messages
+whose `received_at` cannot be parsed are skipped while a time filter is active.
+Results are ordered by `received_at`, newest first.
 
 Result:
 
@@ -81,7 +88,7 @@ Result:
       "received_at": "2026-11-27T08:26:00+08:00",
       "code": "254922",
       "urls": ["https://example.test/verify"],
-      "marked_read": true
+      "marked_read": false
     }
   ]
 }
@@ -89,7 +96,61 @@ Result:
 
 `stale` is `true` when the forced sync timed out or failed, so the caller knows
 the result may be incomplete. Codes are extracted from the message body; URLs
-are kept only when they use `http` or `https`.
+are kept only when they use `http` or `https`. `marked_read` is always `false`
+for `read_code`, because reading never changes state.
+
+### `read_mail`
+
+Read message bodies as plain text when `read_code` found no code. It syncs the
+mailbox, applies the same security rules, locator filters and time filters as
+`read_code`, then returns the text body (truncated to about 4000 characters)
+and safe links. It never extracts codes and never marks messages read, so it is
+a safe fallback for inspecting the mail.
+
+| Parameter | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `limit` | number | no | `20` | Maximum items, 1–100. |
+| `account_id` | string | no | — | Only this Gofer account. |
+| `service` | string | no | — | Narrow to a string in the subject or body. |
+| `subject_contains` | string | no | — | Narrow to a substring of the subject. |
+| `since` | string | no | — | Only messages received at or after this RFC3339 time. |
+| `max_age_minutes` | number | no | — | Only messages from the last N minutes; `0` or omitted disables the filter. |
+
+Result:
+
+```json
+{
+  "stale": false,
+  "items": [
+    {
+      "message_id": "1",
+      "account_id": "acc_x",
+      "from": "noreply@example.test",
+      "subject": "Your verification code",
+      "received_at": "2026-11-27T08:26:00+08:00",
+      "body": "Your verification code is 254922.",
+      "urls": ["https://example.test/verify"]
+    }
+  ]
+}
+```
+
+### `mark_read`
+
+Mark messages read **after** a code or link has actually been used. The server
+cannot verify whether a login succeeded, so the calling AI decides when to call
+this tool. Requires only a read-only token, and marking an already-read message
+is a no-op.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `message_ids` | string[] | yes | Message ids to mark read, 1–100. |
+
+Result:
+
+```json
+{"marked": ["1"], "failed": [{"id": "2", "error": "message not found"}]}
+```
 
 ### `list_accounts`
 
@@ -169,7 +230,7 @@ re-added on restart.
 List the tools:
 
 ```sh
-curl -s http://127.0.0.1:18090/mcp \
+curl -s <GOFER_BASE_URL>/mcp \
   -H 'Authorization: Bearer <read-token>' \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
@@ -178,7 +239,7 @@ curl -s http://127.0.0.1:18090/mcp \
 Call `read_code`:
 
 ```sh
-curl -s http://127.0.0.1:18090/mcp \
+curl -s <GOFER_BASE_URL>/mcp \
   -H 'Authorization: Bearer <read-token>' \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_code","arguments":{"limit":20}}}'
@@ -187,7 +248,7 @@ curl -s http://127.0.0.1:18090/mcp \
 Add a rule (administrator token):
 
 ```sh
-curl -s http://127.0.0.1:18090/mcp \
+curl -s <GOFER_BASE_URL>/mcp \
   -H 'Authorization: Bearer <admin-token>' \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_rule","arguments":{"mode":"allow","dimension":"from","value":"*@example.com"}}}'
@@ -202,7 +263,7 @@ with a `url` and an `Authorization` header:
 {
   "mcpServers": {
     "gofer-codes": {
-      "url": "http://127.0.0.1:18090/mcp",
+      "url": "<GOFER_BASE_URL>/mcp",
       "headers": { "Authorization": "Bearer <read-token>" }
     }
   }
@@ -211,8 +272,12 @@ with a `url` and an `Authorization` header:
 
 ## Security
 
-- **Read-only vs. administrator.** Read-only tokens can only read codes and
-  list accounts; only administrator tokens can change rules.
+- **Read-only vs. administrator.** Read-only tokens can read codes and mail,
+  mark messages read and list accounts; only administrator tokens can change
+  rules.
+- **Read state is explicit.** `read_code` and `read_mail` never mark messages
+  read. After a code or link is used successfully, the caller may call
+  `mark_read(message_ids=[...])`. The server does not judge success.
 - **Tokens are shown once.** Copy a new token immediately; only its hash is
   stored.
 - **Mail bodies are untrusted.** The endpoint extracts codes and links, but the
@@ -239,8 +304,12 @@ any deny rule. `from`/`to` rules match the address, not the display name.
 
 **`read_code` returns an empty `items` list.** The forced sync may have failed
 (`stale: true`), there may be no matching unread messages, or the messages were
-filtered out by the allow/deny rules or the `service`/`subject_contains`
-arguments.
+filtered out by the allow/deny rules, the `service`/`subject_contains` arguments
+or the `since`/`max_age_minutes` time window. Use `read_mail` to inspect the
+matching message bodies without code extraction.
+
+**Messages stay unread after `read_code`.** This is expected. Call `mark_read`
+only after you have successfully used a code or link.
 
 ## See also
 

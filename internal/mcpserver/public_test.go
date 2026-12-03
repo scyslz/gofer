@@ -58,7 +58,7 @@ func TestSchemaHandlerServesEveryTool(t *testing.T) {
 	for _, tool := range document.Tools {
 		names[tool.Name] = true
 	}
-	for _, want := range []string{"read_code", "list_accounts", "add_rule", "remove_rule"} {
+	for _, want := range []string{"read_code", "read_mail", "mark_read", "list_accounts", "add_rule", "remove_rule"} {
 		if !names[want] {
 			t.Fatalf("schema missing tool %q; got %v", want, names)
 		}

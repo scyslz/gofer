@@ -3,6 +3,7 @@ package models
 import (
 	"html/template"
 	"strings"
+	"time"
 )
 
 type Account struct {
@@ -168,6 +169,9 @@ type Email struct {
 	Date              string
 	DateWithTime      string
 	DateFull          string
+	// ReceivedTime is the raw received timestamp, for machine-readable
+	// filtering. The Date* fields remain the localized display strings.
+	ReceivedTime      time.Time
 	IsRead            bool
 	IsStarred         bool
 	HasAttachment     bool

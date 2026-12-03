@@ -7,7 +7,8 @@ import "fmt"
 // page's API reference, so the two cannot drift apart.
 type ToolParam struct {
 	Name        string
-	Type        string // "number" or "string"
+	Type        string // "number", "string" or "array"
+	Items       string // element type for arrays (for example "string")
 	Required    bool
 	Default     any // nil means no default
 	Description string
@@ -42,13 +43,36 @@ func ToolSpecs() []ToolSpec {
 	return []ToolSpec{
 		{
 			Name:        "read_code",
-			Description: "Sync Gofer mail and return unread verification codes and safe links.",
+			Description: "Sync Gofer mail and return unread verification codes and safe links. Does not change read state.",
 			ReadOnly:    true,
 			Parameters: []ToolParam{
 				{Name: "limit", Type: "number", Default: 20, Minimum: 1, Maximum: 100, Description: "Maximum items, 1-100 (default 20)."},
 				{Name: "account_id", Type: "string", Description: "Only this Gofer account."},
 				{Name: "service", Type: "string", Description: "Narrow to a string in the subject or body."},
 				{Name: "subject_contains", Type: "string", Description: "Narrow to a substring of the subject."},
+				{Name: "since", Type: "string", Description: "Only messages received at or after this RFC3339 time, e.g. 2026-11-27T08:00:00+08:00."},
+				{Name: "max_age_minutes", Type: "number", Description: "Only messages from the last N minutes; 0 or omitted disables the filter."},
+			},
+		},
+		{
+			Name:        "read_mail",
+			Description: "Sync Gofer mail and return message bodies as plain text, for when read_code finds no code. Never marks messages read.",
+			ReadOnly:    true,
+			Parameters: []ToolParam{
+				{Name: "limit", Type: "number", Default: 20, Minimum: 1, Maximum: 100, Description: "Maximum items, 1-100 (default 20)."},
+				{Name: "account_id", Type: "string", Description: "Only this Gofer account."},
+				{Name: "service", Type: "string", Description: "Narrow to a string in the subject or body."},
+				{Name: "subject_contains", Type: "string", Description: "Narrow to a substring of the subject."},
+				{Name: "since", Type: "string", Description: "Only messages received at or after this RFC3339 time, e.g. 2026-11-27T08:00:00+08:00."},
+				{Name: "max_age_minutes", Type: "number", Description: "Only messages from the last N minutes; 0 or omitted disables the filter."},
+			},
+		},
+		{
+			Name:        "mark_read",
+			Description: "Mark the given messages read after a code or link has been used successfully. The server cannot verify success, so the caller decides.",
+			ReadOnly:    true,
+			Parameters: []ToolParam{
+				{Name: "message_ids", Type: "array", Items: "string", Required: true, Description: "Message ids to mark read, 1-100."},
 			},
 		},
 		{

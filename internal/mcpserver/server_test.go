@@ -126,6 +126,27 @@ func TestHTTPReadCodeAndListAccounts(t *testing.T) {
 	}
 }
 
+func TestHTTPReadMailAndMarkReadWithReadToken(t *testing.T) {
+	server := httptest.NewServer(setupServer(t).Handler())
+	defer server.Close()
+	url := server.URL + "/mcp"
+
+	_, body := postRPC(t, url, "read-secret", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "read_mail", "arguments": map[string]any{"limit": 20}},
+	})
+	if !strings.Contains(body, "123456") || !strings.Contains(body, "verify.example.test") || strings.Contains(body, "isError") {
+		t.Fatalf("read_mail response = %s", body)
+	}
+	_, body = postRPC(t, url, "read-secret", map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "mark_read", "arguments": map[string]any{"message_ids": []string{"m1"}}},
+	})
+	if !strings.Contains(body, "marked") || !strings.Contains(body, "m1") || strings.Contains(body, "isError") || strings.Contains(body, "administrator") {
+		t.Fatalf("mark_read response = %s", body)
+	}
+}
+
 func TestBearerTokenParsing(t *testing.T) {
 	for _, header := range []string{"Bearer read-secret", "bearer read-secret", "Bearer   read-secret"} {
 		if got := bearerToken(header); got != "read-secret" {

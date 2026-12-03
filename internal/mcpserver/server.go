@@ -104,6 +104,9 @@ func toolDefinitions() []map[string]any {
 			if len(param.Enum) > 0 {
 				property["enum"] = param.Enum
 			}
+			if param.Type == "array" && param.Items != "" {
+				property["items"] = map[string]any{"type": param.Items}
+			}
 			properties[param.Name] = property
 			if param.Required {
 				required = append(required, param.Name)
@@ -197,6 +200,25 @@ func intArg(arguments map[string]any, key string, fallback int) int {
 	return int(value)
 }
 
+func numberArg(arguments map[string]any, key string) float64 {
+	value, _ := arguments[key].(float64)
+	return value
+}
+
+func stringSliceArg(arguments map[string]any, key string) []string {
+	values, ok := arguments[key].([]any)
+	if !ok {
+		return nil
+	}
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if text, ok := value.(string); ok && text != "" {
+			result = append(result, text)
+		}
+	}
+	return result
+}
+
 func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	var request rpcRequest
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -246,7 +268,30 @@ func (s *Server) callTool(w http.ResponseWriter, ctx context.Context, id any, pr
 			stringArg(arguments, "account_id"),
 			stringArg(arguments, "service"),
 			stringArg(arguments, "subject_contains"),
+			stringArg(arguments, "since"),
+			numberArg(arguments, "max_age_minutes"),
 		)
+		if err != nil {
+			writeToolResult(w, id, nil, err.Error())
+			return
+		}
+		writeToolResult(w, id, result, "")
+	case "read_mail":
+		result, err := s.service.ReadMail(ctx, principal,
+			intArg(arguments, "limit", 20),
+			stringArg(arguments, "account_id"),
+			stringArg(arguments, "service"),
+			stringArg(arguments, "subject_contains"),
+			stringArg(arguments, "since"),
+			numberArg(arguments, "max_age_minutes"),
+		)
+		if err != nil {
+			writeToolResult(w, id, nil, err.Error())
+			return
+		}
+		writeToolResult(w, id, result, "")
+	case "mark_read":
+		result, err := s.service.MarkRead(ctx, principal, stringSliceArg(arguments, "message_ids"))
 		if err != nil {
 			writeToolResult(w, id, nil, err.Error())
 			return
@@ -283,5 +328,3 @@ func (s *Server) callTool(w http.ResponseWriter, ctx context.Context, id any, pr
 		writeToolResult(w, id, nil, fmt.Sprintf("unknown tool %q", name))
 	}
 }
-
-
