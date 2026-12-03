@@ -139,7 +139,6 @@ jobs:
           tags: |
             type=raw,value=${{ steps.ver.outputs.version }}
             type=raw,value=${{ steps.ver.outputs.minor }}
-            type=raw,value=latest,enable=${{ steps.ver.outputs.prerelease == 'false' }}
             type=raw,value=${{ steps.ver.outputs.tag }}
 
       - uses: docker/build-push-action@v7
