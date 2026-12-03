@@ -22,6 +22,10 @@ concurrency:
 
 env:
   UPSTREAM_REPO: https://github.com/cristianadrielbraun/gofer.git
+  # Safety cap so a first run or a big upstream backfill cannot queue dozens of
+  # multi-arch builds at once. Oldest missing tags are handled first so a
+  # backlog drains over successive runs.
+  MAX_NEW_TAGS: "10"
 
 jobs:
   sync:
@@ -50,16 +54,33 @@ jobs:
         run: |
           set -eu
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, subprocess
+          import json, os, re, subprocess
 
           def run(*args):
               return subprocess.check_output(args, text=True)
 
+          def version_key(tag):
+              # v0.26.0 -> [0, 26, 0]; pre-release suffixes sort before finals.
+              return [int(part) if part.isdigit() else -1
+                      for part in re.split(r"[^0-9]+", tag)]
+
           remote = run("git", "ls-remote", "--tags", "--refs", "origin")
           have = {line.split()[1].removeprefix("refs/tags/") for line in remote.splitlines() if line}
 
-          tags = sorted(run("git", "tag", "--list", "v*").split())
-          new = [t for t in tags if t not in have]
+          tags = [t for t in run("git", "tag", "--list", "v*").split() if t]
+          tags.sort(key=version_key)
+
+          if not have:
+              # The fork has no tags yet. Build only the newest release instead
+              # of backfilling every historical tag on the first run.
+              new = tags[-1:]
+          else:
+              new = [t for t in tags if t not in have]
+
+          limit = int(os.environ.get("MAX_NEW_TAGS", "10"))
+          if len(new) > limit:
+              print(f"capping {len(new)} missing tags to {limit} per run")
+              new = new[:limit]
 
           for t in new:
               subprocess.check_call(["git", "push", "origin", f"refs/tags/{t}"])
