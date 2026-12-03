@@ -226,6 +226,13 @@ Both `add_rule` and `remove_rule` return rule counts:
   are ORed (any one matches); fields are still ANDed. For example
   `{"from": "*@gmail.com, *@outlook.com", "subject": "*code*, *验证码*"}`
   matches mail from either sender whose subject contains either phrase.
+- Rules in the **same mode** that share the same `from` and `to` (compared
+  ignoring case and surrounding spaces) are stored as one rule whose `subject`
+  lists every subject pattern, joined with commas. Adding `{"from": "*@a.com",
+  "subject": "*code*"}` next to `{"from": "*@a.com", "subject": "*otp*"}`
+  leaves the single rule `{"from": "*@a.com", "subject": "*code*, *otp*"}`.
+  Allow and deny are merged separately, and repeating the merge changes
+  nothing.
 - `deny` is evaluated **first**; a deny match always rejects, even when an
   allow rule also matches.
 - With **no allow rules**, everything is allowed (subject to `deny`).

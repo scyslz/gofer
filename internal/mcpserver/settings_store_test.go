@@ -109,9 +109,22 @@ func TestSettingsStoreTokenAndRulesSurviveReload(t *testing.T) {
 	if principal, ok := reloaded.Verify(plaintext); !ok || principal.IsAdmin {
 		t.Fatalf("token lost after reload: %+v %v", principal, ok)
 	}
-	if !hasRule(reloaded.Snapshot().Deny, Rule{Subject: "*reset*"}) {
-		t.Fatal("rule lost after reload")
+	if !containsPattern(reloaded.Snapshot().Deny, "*reset*") {
+		t.Fatalf("rule lost after reload: %#v", reloaded.Snapshot().Deny)
 	}
+}
+
+// containsPattern reports whether any rule lists the exact subject pattern,
+// since same from/to rules are merged into one comma-separated subject.
+func containsPattern(rules []Rule, pattern string) bool {
+	for _, rule := range rules {
+		for _, value := range splitPatterns(rule.Subject) {
+			if value == pattern {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func TestSettingsStoreMigratesLegacyRuleJSON(t *testing.T) {

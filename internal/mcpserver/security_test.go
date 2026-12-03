@@ -264,11 +264,99 @@ func TestSettingsStoreUpdateRulePersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	reloaded := reloadStore(t, db)
-	if !hasRule(reloaded.Snapshot().Deny, Rule{Subject: "*password*"}) {
+	if !containsPattern(reloaded.Snapshot().Deny, "*password*") {
 		t.Fatalf("updated rule not persisted: %#v", reloaded.Snapshot().Deny)
 	}
 	if hasRule(reloaded.Snapshot().Deny, Rule{From: "a@example.test"}) {
 		t.Fatal("old rule still present after update")
+	}
+}
+
+func TestSettingsStoreMigratesUnmergedRules(t *testing.T) {
+	_, _, db := newTestStore(t)
+	unmerged := `{"allow":[{"from":"a@example.test","subject":"*code*"},{"from":" A@Example.test ","subject":"*otp*"}],"deny":[]}`
+	if err := db.SetSetting(context.Background(), "mcp_owner", SettingsKey, unmerged); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := reloadStore(t, db)
+	allow := reloaded.Snapshot().Allow
+	if len(allow) != 1 || allow[0].Subject != "*code*, *otp*" {
+		t.Fatalf("loaded rules were not merged: %#v", allow)
+	}
+	raw, err := db.GetSetting(context.Background(), "mcp_owner", SettingsKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(raw, "*code*, *otp*") {
+		t.Fatalf("merged rules were not written back: %s", raw)
+	}
+	if strings.Count(raw, `"from"`) != 1 {
+		t.Fatalf("duplicate from/to rules remain stored: %s", raw)
+	}
+}
+
+func TestRuleMergeSameFromTo(t *testing.T) {
+	allow := []Rule{{From: "a@example.test", Subject: "*code*"}, {From: "a@example.test", Subject: "*otp*"}}
+	merged, _ := normalizeRuleSets(allow, nil)
+	if len(merged) != 1 || merged[0].Subject != "*code*, *otp*" {
+		t.Fatalf("merged = %#v", merged)
+	}
+
+	// Different modes never merge.
+	allowOnly, denyOnly := normalizeRuleSets(
+		[]Rule{{From: "a@example.test", Subject: "*code*"}},
+		[]Rule{{From: "a@example.test", Subject: "*code*"}},
+	)
+	if len(allowOnly) != 1 || len(denyOnly) != 1 {
+		t.Fatalf("cross-mode merge happened: allow %#v deny %#v", allowOnly, denyOnly)
+	}
+
+	// An empty from/to pair is a merge key too.
+	empty := []Rule{{Subject: "*code*"}, {Subject: "*otp*"}, {To: "me@example.test", Subject: "*pin*"}}
+	mergedEmpty, _ := normalizeRuleSets(empty, nil)
+	if len(mergedEmpty) != 2 || mergedEmpty[0] != (Rule{Subject: "*code*, *otp*"}) {
+		t.Fatalf("empty-key merge = %#v", mergedEmpty)
+	}
+
+	// Values are compared after trim and lowercase, and subjects are deduped.
+	keyed := []Rule{
+		{From: " A@Example.test ", Subject: "*code*"},
+		{From: "a@example.test", Subject: "*otp*, *code*"},
+	}
+	mergedKeyed, _ := normalizeRuleSets(keyed, nil)
+	if len(mergedKeyed) != 1 || mergedKeyed[0].From != "A@Example.test" || mergedKeyed[0].Subject != "*code*, *otp*" {
+		t.Fatalf("case-insensitive merge = %#v", mergedKeyed)
+	}
+
+	// Merging is idempotent.
+	againAllow, againDeny := normalizeRuleSets(mergedKeyed, mergedEmpty)
+	if len(againAllow) != len(mergedKeyed) || againAllow[0].Subject != mergedKeyed[0].Subject || len(againDeny) != len(mergedEmpty) {
+		t.Fatalf("second merge changed the rules: %#v %#v", againAllow, againDeny)
+	}
+}
+
+func TestAddRuleMergesIntoExistingFromTo(t *testing.T) {
+	config := writeConfig(t, `{"allow":[],"deny":[]}`)
+	if _, err := config.AddRule("allow", "a@example.test", "", "*code*"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.AddRule("allow", "a@example.test", "", "*otp*"); err != nil {
+		t.Fatal(err)
+	}
+	allow, _, _ := config.RulesSnapshot()
+	if len(allow) != 1 || allow[0].Subject != "*code*, *otp*" {
+		t.Fatalf("AddRule did not merge: %#v", allow)
+	}
+}
+
+func TestUpdateRuleMergesIntoAnotherFromTo(t *testing.T) {
+	config := writeConfig(t, `{"allow":[{"from":"a@example.test","subject":"*code*"},{"from":"b@example.test","subject":"*otp*"}],"deny":[]}`)
+	if _, err := config.UpdateRule("allow", "b@example.test", "", "*otp*", "a@example.test", "", "*pin*"); err != nil {
+		t.Fatal(err)
+	}
+	allow, _, _ := config.RulesSnapshot()
+	if len(allow) != 1 || allow[0].From != "a@example.test" || allow[0].Subject != "*code*, *pin*" {
+		t.Fatalf("UpdateRule did not merge: %#v", allow)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -133,7 +134,26 @@ func NewSettingsStore(ctx context.Context, db *storage.DB, secretKey []byte, use
 	if saved.Tokens != nil {
 		store.tokens = saved.Tokens
 	}
+	// Migrate stored rules that were written before same-from/to rules were
+	// merged. Writing once keeps later reads cheap; the log says only how many
+	// duplicates went away, never the rules themselves.
+	if removed := mergedAway([]Rule(saved.Allow), []Rule(saved.Deny)); removed > 0 {
+		if err := store.persistLocked(ctx); err != nil {
+			return nil, err
+		}
+		log.Printf("mcp: merged %d duplicate rules", removed)
+	}
 	return store, nil
+}
+
+// mergedAway counts rules the merge folds away across both modes.
+func mergedAway(allow, deny []Rule) int {
+	mergedAllow, mergedDeny := normalizeRuleSets(allow, deny)
+	removed := (len(allow) - len(mergedAllow)) + (len(deny) - len(mergedDeny))
+	if removed < 0 {
+		return 0
+	}
+	return removed
 }
 
 func (s *SettingsStore) seedFromFile() {

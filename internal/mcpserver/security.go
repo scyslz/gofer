@@ -91,6 +91,56 @@ func normalizeRule(rule Rule) Rule {
 	}
 }
 
+// ruleSetKey is the merge key inside one mode: from and to are compared after
+// trimming and lowercasing, and an empty field still counts as a value.
+func ruleSetKey(rule Rule) string {
+	return strings.ToLower(rule.From) + "\x00" + strings.ToLower(rule.To)
+}
+
+// mergeRules folds rules that share a from/to pair into one rule whose subject
+// is the union of their subjects, keeping the first occurrence of each value.
+// It is idempotent and never crosses modes.
+func mergeRules(rules []Rule) []Rule {
+	merged := make([]Rule, 0, len(rules))
+	index := make(map[string]int, len(rules))
+	for _, raw := range rules {
+		rule := normalizeRule(raw)
+		key := ruleSetKey(rule)
+		if at, ok := index[key]; ok {
+			merged[at].Subject = mergeSubjects(merged[at].Subject, rule.Subject)
+			continue
+		}
+		index[key] = len(merged)
+		merged = append(merged, Rule{
+			From: rule.From, To: rule.To,
+			Subject: strings.Join(splitPatterns(rule.Subject), ", "),
+		})
+	}
+	return merged
+}
+
+// mergeSubjects appends the second field's values that the first does not
+// already list, in order.
+func mergeSubjects(base, extra string) string {
+	patterns := splitPatterns(base)
+	seen := make(map[string]bool, len(patterns))
+	for _, pattern := range patterns {
+		seen[pattern] = true
+	}
+	for _, pattern := range splitPatterns(extra) {
+		if !seen[pattern] {
+			seen[pattern] = true
+			patterns = append(patterns, pattern)
+		}
+	}
+	return strings.Join(patterns, ", ")
+}
+
+// normalizeRuleSets merges each mode's rules independently.
+func normalizeRuleSets(allow, deny []Rule) ([]Rule, []Rule) {
+	return mergeRules(allow), mergeRules(deny)
+}
+
 type SecurityConfig struct {
 	mu             sync.RWMutex
 	Allow          []Rule   `json:"allow"`
@@ -222,7 +272,7 @@ func loadSecurityConfig(path string) (*SecurityConfig, error) {
 	if len(config.SearchKeywords) == 0 {
 		config.SearchKeywords = append([]string(nil), defaultSearchKeywords...)
 	}
-	config.normalize()
+	config.mergeLocked()
 	return config, nil
 }
 
@@ -374,6 +424,7 @@ func (c *SecurityConfig) UpdateRule(mode, oldFrom, oldTo, oldSubject, newFrom, n
 	if !found {
 		return nil, fmt.Errorf("rule not found")
 	}
+	c.mergeLocked()
 	if err := c.persistLocked(); err != nil {
 		return nil, err
 	}
@@ -414,15 +465,22 @@ func (c *SecurityConfig) changeRule(mode string, rule Rule, add bool) (map[strin
 		}
 		*set = kept
 	}
+	c.mergeLocked()
 	if err := c.persistLocked(); err != nil {
 		return nil, err
 	}
 	return c.summaryLocked(), nil
 }
 
+// mergeLocked folds duplicate from/to rules. Callers hold c.mu.
+func (c *SecurityConfig) mergeLocked() {
+	c.Allow, c.Deny = normalizeRuleSets(c.Allow, c.Deny)
+	c.normalize()
+}
+
 // persistLocked writes the whole config atomically with 0600 permissions.
 func (c *SecurityConfig) persistLocked() error {
-	c.normalize()
+	c.mergeLocked()
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode config: %w", err)
@@ -435,8 +493,7 @@ func (c *SecurityConfig) persistLocked() error {
 func (c *SecurityConfig) ReplaceRules(allow, deny []Rule, keywords []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.Allow = cloneRules(allow)
-	c.Deny = cloneRules(deny)
+	c.Allow, c.Deny = normalizeRuleSets(cloneRules(allow), cloneRules(deny))
 	if len(keywords) > 0 {
 		c.SearchKeywords = append([]string(nil), keywords...)
 	}
