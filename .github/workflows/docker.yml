@@ -6,6 +6,11 @@ on:
       - "v*"
   # Run manually on an existing tag to republish its image.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build (e.g. v0.26.0). Defaults to the current ref."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -16,6 +21,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - id: ver
+        name: Resolve version tags
+        shell: bash
+        run: |
+          set -eu
+          ref="${{ inputs.tag || github.ref_name }}"
+          version="${ref#v}"
+          minor="${version%.*}"
+          case "$version" in
+            *-*) prerelease=true ;;
+            *)   prerelease=false ;;
+          esac
+          sha="$(git rev-parse HEAD)"
+          {
+            echo "tag=$ref"
+            echo "version=$version"
+            echo "minor=$minor"
+            echo "prerelease=$prerelease"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
 
       # The Go build cross-compiles, but the runtime stage installs Alpine
       # packages for each architecture, which needs emulation for arm64.
@@ -28,15 +56,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # A v0.9.0 tag publishes 0.9.0, 0.9 and latest. Pre-releases such as
-      # v1.0.0-beta.1 publish only their own version.
+      # A v0.9.0 tag publishes 0.9.0, 0.9, latest and v0.9.0. Pre-releases such
+      # as v1.0.0-beta.1 publish only their own version and the raw tag.
       - id: meta
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ steps.ver.outputs.version }}
+            type=raw,value=${{ steps.ver.outputs.minor }}
+            type=raw,value=latest,enable=${{ steps.ver.outputs.prerelease == 'false' }}
+            type=raw,value=${{ steps.ver.outputs.tag }}
 
       - uses: docker/build-push-action@v7
         with:
@@ -47,8 +77,8 @@ jobs:
           # GHCR lists as an "unknown/unknown" platform.
           provenance: false
           build-args: |
-            VERSION=${{ github.ref_name }}
-            COMMIT=${{ github.sha }}
+            VERSION=${{ steps.ver.outputs.tag }}
+            COMMIT=${{ steps.ver.outputs.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

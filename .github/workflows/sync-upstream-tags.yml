@@ -1,0 +1,136 @@
+name: Sync upstream tags and build images
+
+# Mirrors release tags from the upstream repository into this fork and builds a
+# GHCR image for each newly discovered tag.
+#
+# Tags created with GITHUB_TOKEN do not trigger other workflows, so the image
+# build runs inline here instead of relying on the `push: tags` trigger in
+# docker.yml.
+on:
+  schedule:
+    # Every 6 hours; adjust if you want faster mirroring.
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: sync-upstream-tags
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: https://github.com/cristianadrielbraun/gofer.git
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      tags: ${{ steps.detect.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream tags
+        run: |
+          set -eu
+          git remote add upstream "$UPSTREAM_REPO" 2>/dev/null || git remote set-url upstream "$UPSTREAM_REPO"
+          git fetch upstream --tags --force
+
+      - name: Push missing tags to origin
+        id: detect
+        shell: bash
+        run: |
+          set -eu
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, subprocess
+
+          def run(*args):
+              return subprocess.check_output(args, text=True)
+
+          remote = run("git", "ls-remote", "--tags", "--refs", "origin")
+          have = {line.split()[1].removeprefix("refs/tags/") for line in remote.splitlines() if line}
+
+          tags = sorted(run("git", "tag", "--list", "v*").split())
+          new = [t for t in tags if t not in have]
+
+          for t in new:
+              subprocess.check_call(["git", "push", "origin", f"refs/tags/{t}"])
+              print(f"pushed tag {t}")
+
+          print("tags=" + json.dumps(new))
+          PY
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.tags != '[]' && needs.sync.outputs.tags != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJson(needs.sync.outputs.tags) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.tag }}
+
+      - id: ver
+        name: Resolve version tags
+        shell: bash
+        run: |
+          set -eu
+          ref="${{ matrix.tag }}"
+          version="${ref#v}"
+          minor="${version%.*}"
+          case "$version" in
+            *-*) prerelease=true ;;
+            *)   prerelease=false ;;
+          esac
+          sha="$(git rev-parse HEAD)"
+          {
+            echo "tag=$ref"
+            echo "version=$version"
+            echo "minor=$minor"
+            echo "prerelease=$prerelease"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=${{ steps.ver.outputs.version }}
+            type=raw,value=${{ steps.ver.outputs.minor }}
+            type=raw,value=latest,enable=${{ steps.ver.outputs.prerelease == 'false' }}
+            type=raw,value=${{ steps.ver.outputs.tag }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          build-args: |
+            VERSION=${{ steps.ver.outputs.tag }}
+            COMMIT=${{ steps.ver.outputs.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
