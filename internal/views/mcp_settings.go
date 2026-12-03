@@ -17,6 +17,9 @@ type MCPSettingsData struct {
 	Tools        []mcpserver.ToolSpec
 	Tokens       []mcpserver.TokenView
 	OneTimeToken string
+	// TokenSnippet is the copyable client configuration shown only in the
+	// response that created the plaintext token.
+	TokenSnippet string
 	Error        string
 }
 

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -38,10 +39,48 @@ func (h *Handler) mcpAllowed(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// mcpTokenSnippet builds the copyable client configuration shown once after a
+// token is created. It prefers the configured public base URL and falls back to
+// the request's forwarded scheme and host.
+func (h *Handler) mcpTokenSnippet(r *http.Request, token string) string {
+	base := ""
+	if h.auth != nil {
+		if cfg := h.auth.Config(); cfg != nil {
+			base = strings.TrimSpace(cfg.BaseURL)
+		}
+	}
+	base = strings.TrimRight(base, "/")
+	if base == "" {
+		base = mcpRequestBaseURL(r)
+	}
+	return fmt.Sprintf(
+		"Gofer MCP\nURL: %s/mcp\nHeader: Authorization: Bearer %s\nDocs: %s/mcp/docs\nSchema: %s/mcp/schema.json\n\nRead codes with read_code. After a code or link is used successfully, call mark_read(message_ids=[...]).",
+		base, token, base, base,
+	)
+}
+
+func mcpRequestBaseURL(r *http.Request) string {
+	scheme := ""
+	if forwarded := r.Header.Get("X-Forwarded-Proto"); forwarded != "" {
+		scheme = strings.TrimSpace(strings.Split(forwarded, ",")[0])
+	}
+	if scheme == "" {
+		if r.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+	return scheme + "://" + r.Host
+}
+
 // mcpSettingsData builds the safe view model. The plaintext token is included
 // only in the response to the request that created it.
 func (h *Handler) mcpSettingsData(r *http.Request, plaintext, problem string) views.MCPSettingsData {
 	data := views.MCPSettingsData{Available: h.mcpStore != nil, OneTimeToken: plaintext, Error: problem}
+	if plaintext != "" {
+		data.TokenSnippet = h.mcpTokenSnippet(r, plaintext)
+	}
 	if h.mcpStore == nil {
 		return data
 	}

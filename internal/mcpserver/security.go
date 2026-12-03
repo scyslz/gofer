@@ -26,15 +26,58 @@ func (r Rule) Empty() bool {
 	return r.From == "" && r.To == "" && r.Subject == ""
 }
 
+// splitPatterns splits one field's comma-separated values, trimming spaces and
+// dropping empty entries.
+func splitPatterns(field string) []string {
+	parts := strings.Split(field, ",")
+	patterns := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			patterns = append(patterns, part)
+		}
+	}
+	return patterns
+}
+
+// matchAnyAddress reports whether any value in the field matches. A field with
+// no usable pattern (empty, or only commas) is unlimited.
+func matchAnyAddress(value, field string) bool {
+	patterns := splitPatterns(field)
+	if len(patterns) == 0 {
+		return true
+	}
+	for _, pattern := range patterns {
+		if matchAddress(value, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchAnySubject is matchAnyAddress for subject patterns.
+func matchAnySubject(value, field string) bool {
+	patterns := splitPatterns(field)
+	if len(patterns) == 0 {
+		return true
+	}
+	for _, pattern := range patterns {
+		if matchSubject(value, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
 // matches reports whether all non-empty fields of the rule match the message.
+// Values inside one field are ORed; fields are ANDed.
 func (r Rule) matches(from, to, subject string) bool {
-	if r.From != "" && !matchAddress(from, r.From) {
+	if r.From != "" && !matchAnyAddress(from, r.From) {
 		return false
 	}
-	if r.To != "" && !matchAddress(to, r.To) {
+	if r.To != "" && !matchAnyAddress(to, r.To) {
 		return false
 	}
-	if r.Subject != "" && !matchSubject(subject, r.Subject) {
+	if r.Subject != "" && !matchAnySubject(subject, r.Subject) {
 		return false
 	}
 	return true

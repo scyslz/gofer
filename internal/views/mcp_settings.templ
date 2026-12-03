@@ -153,11 +153,11 @@ templ mcpRulesCard(data MCPSettingsData) {
 			</div>
 			<div class="flex-1 min-w-0">
 				<label class="block text-xs font-medium text-foreground mb-1" for="mcp-rule-from">{ i18n.T(ctx, "settings.mcp.rules.from") }</label>
-				@input.Input(input.Props{ID: "mcp-rule-from", Name: "from", Type: input.TypeText, Placeholder: "*@example.com", Class: "bg-background", Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off", "data-mcp-rule-from": ""}})
+				@input.Input(input.Props{ID: "mcp-rule-from", Name: "from", Type: input.TypeText, Placeholder: "*@a.com,*@b.com", Class: "bg-background", Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off", "data-mcp-rule-from": ""}})
 			</div>
 			<div class="flex-1 min-w-0">
 				<label class="block text-xs font-medium text-foreground mb-1" for="mcp-rule-to">{ i18n.T(ctx, "settings.mcp.rules.to") }</label>
-				@input.Input(input.Props{ID: "mcp-rule-to", Name: "to", Type: input.TypeText, Placeholder: "*@example.com", Class: "bg-background", Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off", "data-mcp-rule-to": ""}})
+				@input.Input(input.Props{ID: "mcp-rule-to", Name: "to", Type: input.TypeText, Placeholder: "*@a.com,*@b.com", Class: "bg-background", Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off", "data-mcp-rule-to": ""}})
 			</div>
 			<div class="flex-1 min-w-0">
 				<label class="block text-xs font-medium text-foreground mb-1" for="mcp-rule-subject">{ i18n.T(ctx, "settings.mcp.rules.subject") }</label>
@@ -236,8 +236,9 @@ templ mcpTokensCard(data MCPSettingsData) {
 				<p class="text-xs font-medium text-foreground">{ i18n.T(ctx, "settings.mcp.tokens.one_time") }</p>
 				<div class="flex items-center gap-2 mt-2">
 					<code id="mcp-one-time-token-value" class="text-xs text-foreground break-all">{ data.OneTimeToken }</code>
-					@copybutton.CopyButton(copybutton.Props{TargetID: "mcp-one-time-token-value", Label: i18n.T(ctx, "settings.mcp.tokens.copy")})
+					@copybutton.CopyButton(copybutton.Props{TargetID: "mcp-one-time-snippet", Label: i18n.T(ctx, "settings.mcp.tokens.copy_config")})
 				</div>
+				<pre id="mcp-one-time-snippet" class="hidden whitespace-pre-wrap break-all text-xs">{ data.TokenSnippet }</pre>
 			</div>
 		}
 		<form hx-post="/api/settings/mcp/tokens" hx-target="#mcp-content" hx-swap="outerHTML" class="border-t border-border/60 pt-5 flex flex-col gap-3 sm:flex-row sm:items-end" data-mcp-create-token>

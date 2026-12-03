@@ -85,9 +85,9 @@ func ToolSpecs() []ToolSpec {
 			Description: "Add one allow/deny rule. All non-empty fields must match; at least one is required. Admin token only.",
 			Parameters: []ToolParam{
 				{Name: "mode", Type: "string", Required: true, Enum: []string{"allow", "deny"}, Description: "allow or deny"},
-				{Name: "from", Type: "string", Description: "Sender address or pattern, e.g. *@example.com."},
-				{Name: "to", Type: "string", Description: "Recipient address or pattern."},
-				{Name: "subject", Type: "string", Description: "Subject pattern, e.g. *code*."},
+				{Name: "from", Type: "string", Description: "Sender address or pattern, e.g. *@example.com; comma-separated values are ORed."},
+				{Name: "to", Type: "string", Description: "Recipient address or pattern; comma-separated values are ORed."},
+				{Name: "subject", Type: "string", Description: "Subject pattern, e.g. *code*; comma-separated values are ORed."},
 			},
 		},
 		{
@@ -95,9 +95,9 @@ func ToolSpecs() []ToolSpec {
 			Description: "Remove one allow/deny rule whose from/to/subject match exactly. Admin token only.",
 			Parameters: []ToolParam{
 				{Name: "mode", Type: "string", Required: true, Enum: []string{"allow", "deny"}, Description: "allow or deny"},
-				{Name: "from", Type: "string", Description: "Sender address or pattern of the rule."},
-				{Name: "to", Type: "string", Description: "Recipient address or pattern of the rule."},
-				{Name: "subject", Type: "string", Description: "Subject pattern of the rule."},
+				{Name: "from", Type: "string", Description: "Sender address or pattern of the rule; comma-separated values are ORed."},
+				{Name: "to", Type: "string", Description: "Recipient address or pattern of the rule; comma-separated values are ORed."},
+				{Name: "subject", Type: "string", Description: "Subject pattern of the rule; comma-separated values are ORed."},
 			},
 		},
 	}
